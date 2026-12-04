@@ -314,6 +314,8 @@ impl State {
             .expect("a keyboard with the default layout");
         let pointer = seat.add_pointer();
 
+        // The configuration's environment first: the cursor theme is read below.
+        set_environment(&config.environment);
         let socket_name = Self::listen(display, &loop_handle);
         let fonts = Fonts::load_system();
         let user = std::env::var("USER").unwrap_or_else(|_| "you".into());
@@ -1057,14 +1059,8 @@ impl State {
             std::env::set_var("XDG_SESSION_TYPE", "wayland");
             std::env::set_var("_JAVA_AWT_WM_NONREPARENTING", "1");
             std::env::remove_var("DISPLAY");
-            for (k, v) in &self.config.environment {
-                if v.is_empty() {
-                    std::env::remove_var(k);
-                } else {
-                    std::env::set_var(k, v);
-                }
-            }
         }
+        set_environment(&self.config.environment);
     }
 
     /// X11 apps go through xwayland-satellite when it is installed.
@@ -1102,6 +1098,20 @@ impl State {
 
 fn ws(s: &mut State) -> Option<&mut crate::layout::Workspace<Window>> {
     s.layout.monitor_mut().map(|m| m.ws_mut())
+}
+
+/// Sets (or, for an empty value, removes) the configuration's variables.
+fn set_environment<'a>(vars: impl IntoIterator<Item = &'a (String, String)>) {
+    for (k, v) in vars {
+        // SAFETY: measwm sets these on its main thread before spawning anything.
+        unsafe {
+            if v.is_empty() {
+                std::env::remove_var(k);
+            } else {
+                std::env::set_var(k, v);
+            }
+        }
+    }
 }
 
 /// How long one refresh of `o` lasts.

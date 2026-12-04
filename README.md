@@ -136,6 +136,9 @@ when it is installed.
 
 ```sh
 cargo build --release
+# or, with Nix
+nix build            # measwm itself
+nix build .#tree     # the files of the Debian package Mesale OS ships
 ```
 
 Build dependencies: libudev, libinput, libseat, libgbm, libEGL, libxkbcommon,
