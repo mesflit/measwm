@@ -121,7 +121,6 @@ struct Device {
     surfaces: HashMap<crtc::Handle, Surface>,
     /// Connected connectors and the CRTC each drives.
     connectors: HashMap<connector::Handle, crtc::Handle>,
-    nvidia: bool,
     token: RegistrationToken,
 }
 
@@ -421,7 +420,7 @@ impl Udev {
             })
             .unwrap_or(false);
         if nvidia {
-            info!("NVIDIA display device: overlay planes off");
+            info!("NVIDIA display device");
         }
         let manager = DrmOutputManager::new(drm, allocator, exporter, Some(gbm), FORMATS.iter().copied(), render_formats);
         self.devices.insert(
@@ -431,7 +430,6 @@ impl Udev {
                 render_node,
                 surfaces: HashMap::new(),
                 connectors: HashMap::new(),
-                nvidia,
                 token,
             },
         );
@@ -521,7 +519,11 @@ impl Udev {
                 return;
             }
         };
-        if dev.nvidia {
+        // Overlay planes stay unused, as in other mature compositors: on some
+        // GPUs a client buffer passes the display's test on one and then
+        // fails on screen, frame after frame. Windows are composited; a
+        // fullscreen one still goes straight to the primary plane.
+        {
             planes.overlay.clear();
         }
         let drm_output = match dev.manager.initialize_output::<_, MeasElement<Renderer<'_>>>(
@@ -734,7 +736,11 @@ impl Udev {
         let (elements, clear) = render::output_elements(state, &mut renderer, o);
         let now_i = std::time::Instant::now();
         let scanout = s.scanout_off_until.is_none_or(|t| now_i >= t);
-        let flags = if scanout { FrameFlags::DEFAULT } else { FrameFlags::empty() };
+        let flags = if scanout {
+            FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT | FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
+        } else {
+            FrameFlags::empty()
+        };
         let result = s
             .drm_output
             .render_frame(&mut renderer, &elements, clear, flags)

@@ -39,7 +39,7 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "abort"
-strip = true
+strip = "debuginfo"  # function names stay, for crash.log
 debug = false
 
 # Fast incremental builds while developing, but keep the heavy crates optimized
