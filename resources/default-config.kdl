@@ -77,6 +77,8 @@ input {
 xwayland #true
 
 // spawn-at-startup "mako"
+// Lock after ten minutes away, and before the machine sleeps:
+// spawn-at-startup "swayidle" "-w" "timeout" "600" "swaylock -f" "before-sleep" "swaylock -f"
 
 environment {
     // QT_QPA_PLATFORM "wayland"
@@ -90,6 +92,7 @@ binds {
     Super+Shift+E { quit; }
     Super+Shift+R { reload-config; }
     Super+Shift+T { switch-theme; }
+    Super+Escape { spawn "swaylock" "-f" "-c" "0b1026"; }
 
     Super+Left { focus-column-left; }
     Super+Right { focus-column-right; }
@@ -146,4 +149,5 @@ binds {
     XF86MonBrightnessUp { spawn "brightnessctl" "set" "5%+"; }
     XF86MonBrightnessDown { spawn "brightnessctl" "set" "5%-"; }
     Print { spawn-sh "grim - | wl-copy"; }
+    Shift+Print { spawn-sh "grim -g \"$(slurp)\" - | wl-copy"; }
 }

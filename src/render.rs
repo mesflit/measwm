@@ -260,6 +260,14 @@ where
         }
     }
 
+    // Locked: the lock screen alone, or black until the locker draws.
+    if state.lock.is_locked() {
+        if let Some(s) = state.lock_surface_for(o) {
+            out.extend(render_elements_from_surface_tree(renderer, &s, (0, 0), sc, 1.0, Kind::Unspecified));
+        }
+        return (out, [0.0, 0.0, 0.0, 1.0]);
+    }
+
     let map = layer_map_for_output(o);
     let layer = |out: &mut Vec<MeasElement<R>>, renderer: &mut R, which: Layer| {
         for l in map.layers_on(which).rev() {
@@ -444,6 +452,25 @@ impl State {
                 |_, _, _| true,
             );
             smithay::desktop::utils::send_frames_surface_tree(s, o, time, throttle, surface_primary_scanout_output);
+        }
+        if let Some(s) = self.lock_surface_for(o) {
+            with_surface_tree_downward(
+                &s,
+                (),
+                |_, _, _| smithay::wayland::compositor::TraversalAction::DoChildren(()),
+                |surface, st, _| {
+                    update_surface_primary_scanout_output(
+                        surface,
+                        o,
+                        st,
+                        states,
+                        smithay::backend::renderer::element::default_primary_scanout_output_compare,
+                    );
+                    with_fractional_scale(st, |f| f.set_preferred_scale(scale));
+                },
+                |_, _, _| true,
+            );
+            smithay::desktop::utils::send_frames_surface_tree(&s, o, time, throttle, surface_primary_scanout_output);
         }
     }
 

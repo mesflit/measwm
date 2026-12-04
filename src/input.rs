@@ -57,6 +57,8 @@ fn key_matches(bind: &str, sym: Keysym) -> bool {
 
 impl State {
     pub fn process_input<B: InputBackend>(&mut self, event: InputEvent<B>) {
+        let seat = self.seat.clone();
+        self.idle_notifier_state.notify_activity(&seat);
         match event {
             InputEvent::Keyboard { event } => self.on_key::<B>(event),
             InputEvent::PointerMotion { event } => self.on_motion::<B>(event),
@@ -93,11 +95,15 @@ impl State {
             }
 
             let is_super = matches!(raw.raw(), keysyms::KEY_Super_L | keysyms::KEY_Super_R);
-            st.super_tap = is_super && !mods.ctrl && !mods.alt && !mods.shift;
+            st.super_tap = is_super && !mods.ctrl && !mods.alt && !mods.shift && !st.lock.is_locked();
 
             if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12).contains(&raw.raw()) {
                 st.suppressed_keys.push(code.raw());
                 return FilterResult::Intercept(Some(KeyAction::Vt((raw.raw() - keysyms::KEY_XF86Switch_VT_1 + 1) as i32)));
+            }
+            // Locked: every key goes to the lock screen.
+            if st.lock.is_locked() {
+                return FilterResult::Forward;
             }
 
             let held = Mods {
@@ -170,6 +176,11 @@ impl State {
     pub fn surface_under(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
         let o = self.output_at(pos)?;
         let og = self.output_geometry(&o)?;
+        if self.lock.is_locked() {
+            let s = self.lock_surface_for(&o)?;
+            return smithay::desktop::utils::under_from_surface_tree(&s, pos - og.loc.to_f64(), (0, 0), WindowSurfaceType::ALL)
+                .map(|(s, p)| (s, (p + og.loc).to_f64()));
+        }
         if self.menu.open && self.layout.active_output() == Some(&o) {
             return None;
         }
@@ -316,7 +327,7 @@ impl State {
         if under.is_none() && !matches!(self.cursor_status, smithay::input::pointer::CursorImageStatus::Named(_)) {
             self.cursor_status = smithay::input::pointer::CursorImageStatus::default_named();
         }
-        if self.config.input.focus_follows_mouse && self.grab_float.is_none() && !self.menu.open {
+        if self.config.input.focus_follows_mouse && self.grab_float.is_none() && !self.menu.open && !self.lock.is_locked() {
             if let Some((s, _)) = &under {
                 if let Some(w) = self.window_for_surface(s) {
                     if self.layout.focused() != Some(&w) && self.layout.monitor().is_some_and(|m| m.ws().contains(&w)) {
@@ -373,7 +384,7 @@ impl State {
             return;
         }
 
-        if state == ButtonState::Pressed && button == BTN_LEFT {
+        if state == ButtonState::Pressed && button == BTN_LEFT && !self.lock.is_locked() {
             if let Some(o) = self.output_at(pos) {
                 let rel = pos - self.output_geometry(&o).unwrap_or_default().loc.to_f64();
                 // The menu takes every click on its output.
@@ -465,7 +476,7 @@ impl State {
         let pos = self.pointer.current_location();
 
         // Scrolling the menu, or the bar's workspaces.
-        if let Some(o) = self.output_at(pos) {
+        if let Some(o) = self.output_at(pos).filter(|_| !self.lock.is_locked()) {
             let rel = pos - self.output_geometry(&o).unwrap_or_default().loc.to_f64();
             let menu_here = self.menu.open && self.layout.active_output() == Some(&o);
             if menu_here || self.over_bar(&o, rel) {

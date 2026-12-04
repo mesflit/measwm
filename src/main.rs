@@ -9,6 +9,7 @@ mod handlers;
 mod input;
 mod kdl;
 mod layout;
+mod lock;
 mod menu;
 mod render;
 mod snapshot;

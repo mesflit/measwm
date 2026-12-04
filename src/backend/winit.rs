@@ -101,6 +101,7 @@ impl Winit {
                     output.change_current_state(Some(mode), None, None, None);
                     output.set_preferred(mode);
                     state.relayout();
+                    state.reconfigure_lock_surfaces();
                     state.reset_redraw_all();
                 }
                 WinitEvent::Input(event) => state.process_input(event),

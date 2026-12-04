@@ -59,6 +59,9 @@ use smithay::{
         shm::ShmState,
         socket::ListeningSocketSource,
         viewporter::ViewporterState,
+        idle_inhibit::IdleInhibitManagerState,
+        idle_notify::IdleNotifierState,
+        session_lock::{LockSurface, SessionLockManagerState},
         xdg_activation::XdgActivationState,
     },
 };
@@ -69,6 +72,7 @@ use crate::{
     backend::Backend,
     config::{Action, Config, ThemeName},
     cursor::Cursors,
+    lock::Lock,
     layout::{Kind, Layout, Placement, Rect},
     menu::{ItemAction, Menu, WindowInfo},
     status::{self, Status},
@@ -236,6 +240,14 @@ pub struct State {
     pub pointer_constraints_state: PointerConstraintsState,
     pub dmabuf_state: DmabufState,
     pub syncobj_state: Option<DrmSyncobjState>,
+    pub lock_state: SessionLockManagerState,
+    pub idle_notifier_state: IdleNotifierState<State>,
+    #[allow(dead_code)]
+    pub idle_inhibit_state: IdleInhibitManagerState,
+    pub lock: Lock,
+    pub lock_surfaces: Vec<(Output, LockSurface)>,
+    /// Surfaces that keep the session from idling while they are shown.
+    pub inhibitors: Vec<WlSurface>,
 
     #[allow(dead_code)]
     pub seat: Seat<State>,
@@ -294,6 +306,9 @@ impl State {
         let cursor_shape_state = CursorShapeManagerState::new::<Self>(&dh);
         let relative_pointer_state = RelativePointerManagerState::new::<Self>(&dh);
         let pointer_constraints_state = PointerConstraintsState::new::<Self>(&dh);
+        let lock_state = SessionLockManagerState::new::<Self, _>(&dh, |_| true);
+        let idle_notifier_state = IdleNotifierState::new(&dh, loop_handle.clone());
+        let idle_inhibit_state = IdleInhibitManagerState::new::<Self>(&dh);
 
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&dh, backend.seat_name());
@@ -357,6 +372,12 @@ impl State {
             pointer_constraints_state,
             dmabuf_state: DmabufState::new(),
             syncobj_state: None,
+            lock_state,
+            idle_notifier_state,
+            idle_inhibit_state,
+            lock: Lock::Unlocked,
+            lock_surfaces: Vec::new(),
+            inhibitors: Vec::new(),
             seat,
             pointer,
             keyboard,
@@ -445,10 +466,12 @@ impl State {
         self.space.map_output(output, position);
         self.layout.add_output(output.clone());
         self.relayout();
+        self.reconfigure_lock_surfaces();
         self.queue_redraw(output);
     }
 
     pub fn remove_output(&mut self, output: &Output) {
+        self.lock_surfaces.retain(|(o, _)| o != output);
         self.space.unmap_output(output);
         self.layout.remove_output(output);
         self.relayout();
@@ -520,6 +543,8 @@ impl State {
         }
         self.prepare_solids(o);
         crate::backend::render(self, o);
+        // The screen is blank now: tell the locker it may go on.
+        self.confirm_lock();
     }
 
     /// A frame went to the display; the next waits for its vblank.
@@ -703,7 +728,15 @@ impl State {
                 }
             }
         }
-        let target: Option<WlSurface> = if self.menu.open {
+        let lock_target = if self.lock.is_locked() {
+            let o = self.layout.active_output().cloned();
+            o.and_then(|o| self.lock_surface_for(&o)).or_else(|| self.lock_surfaces.first().map(|(_, s)| s.wl_surface().clone()))
+        } else {
+            None
+        };
+        let target: Option<WlSurface> = if self.lock.is_locked() {
+            lock_target
+        } else if self.menu.open {
             None
         } else if let Some(l) = self.exclusive_layer() {
             Some(l.wl_surface().clone())
@@ -1092,6 +1125,9 @@ impl State {
         }
         for cmd in &self.config.spawn_at_startup {
             self.spawn(cmd, None);
+        }
+        if session {
+            self.start_polkit_agent();
         }
     }
 }
