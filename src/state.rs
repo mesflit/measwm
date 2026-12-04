@@ -203,7 +203,7 @@ pub struct State {
 
     pub config: Config,
     pub config_path: PathBuf,
-    config_mtime: Option<SystemTime>,
+    config_mtime: Vec<Option<SystemTime>>,
     pub notice: Option<(String, Instant)>,
     pub theme: Theme,
     pub fonts: Fonts,
@@ -293,7 +293,7 @@ impl State {
                 (Config::default(), Some((e, Instant::now())))
             }
         };
-        let config_mtime = std::fs::metadata(&config_path).and_then(|m| m.modified()).ok();
+        let config_mtime = Config::stamp(&config_path, &config.includes);
         let theme = Theme::new(config.theme, config.accent);
 
         let compositor_state = CompositorState::new::<Self>(&dh);
@@ -1046,7 +1046,7 @@ impl State {
     // ----------------------------------------------------------------- config
 
     fn check_config(&mut self) {
-        let mtime = std::fs::metadata(&self.config_path).and_then(|m| m.modified()).ok();
+        let mtime = Config::stamp(&self.config_path, &self.config.includes);
         if mtime != self.config_mtime {
             self.config_mtime = mtime;
             self.reload_config();
@@ -1058,7 +1058,14 @@ impl State {
             Ok(c) => {
                 info!("configuration reloaded");
                 let kb_changed = c.input.keyboard != self.config.input.keyboard;
+                let env_changed = c.environment != self.config.environment;
                 self.config = c;
+                self.config_mtime = Config::stamp(&self.config_path, &self.config.includes);
+                if env_changed {
+                    set_environment(&self.config.environment);
+                    self.cursors = Cursors::load();
+                    self.queue_redraw_all();
+                }
                 self.notice = None;
                 if kb_changed {
                     let kb = self.config.input.keyboard.clone();

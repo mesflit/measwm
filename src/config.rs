@@ -196,6 +196,8 @@ pub struct Config {
     pub spawn_at_startup: Vec<Vec<String>>,
     pub environment: Vec<(String, String)>,
     pub binds: Vec<Bind>,
+    /// Files `include` read, or tried to: a change to any reloads.
+    pub includes: Vec<PathBuf>,
 }
 
 impl Default for Config {
@@ -251,6 +253,7 @@ impl Config {
             spawn_at_startup: Vec::new(),
             environment: Vec::new(),
             binds: Vec::new(),
+            includes: Vec::new(),
         }
     }
 
@@ -285,13 +288,52 @@ impl Config {
     pub fn parse(text: &str) -> Result<Self, String> {
         let nodes = kdl::parse(text).map_err(|e| e.to_string())?;
         let mut c = Self::base();
-        for n in &nodes {
-            c.apply(n).map_err(|e| format!("line {}: {e}", n.line))?;
-        }
+        c.apply_all(&nodes, 0)?;
         if c.binds.is_empty() && !nodes.iter().any(|n| n.name == "binds") {
             c.binds = Self::parse(DEFAULT_CONFIG)?.binds;
         }
         Ok(c)
+    }
+
+    fn apply_all(&mut self, nodes: &[Node], depth: u32) -> Result<(), String> {
+        for n in nodes {
+            if n.name == "include" {
+                self.include(n, depth).map_err(|e| format!("line {}: {e}", n.line))?;
+            } else {
+                self.apply(n).map_err(|e| format!("line {}: {e}", n.line))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `include "~/.config/mesale/measwm.kdl"`: the file's settings apply on
+    /// top of what came before. A file that does not exist is skipped, so
+    /// settings apps can write theirs only when something was changed.
+    fn include(&mut self, n: &Node, depth: u32) -> Result<(), String> {
+        if depth >= 4 {
+            return Err("include nests too deep".into());
+        }
+        let raw = str_arg(n)?;
+        let path = match raw.strip_prefix("~/") {
+            Some(rest) => std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(rest),
+            None => PathBuf::from(raw),
+        };
+        self.includes.push(path.clone());
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        let nodes = kdl::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.apply_all(&nodes, depth + 1).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Modification times of the configuration and what it includes.
+    pub fn stamp(path: &Path, includes: &[PathBuf]) -> Vec<Option<std::time::SystemTime>> {
+        std::iter::once(path)
+            .chain(includes.iter().map(PathBuf::as_path))
+            .map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+            .collect()
     }
 
     fn apply(&mut self, n: &Node) -> Result<(), String> {
@@ -682,6 +724,23 @@ mod tests {
         assert!(e.contains("Hyper+X"), "{e}");
         let e = Config::parse("binds { Super+X { fly; } }").unwrap_err();
         assert!(e.contains("fly"), "{e}");
+    }
+
+    #[test]
+    fn include_overlays_and_may_be_missing() {
+        let dir = std::env::temp_dir().join(format!("measwm-include-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("center.kdl");
+        std::fs::write(&file, "theme \"tiles\"\nlayout { gaps 4; }\n").unwrap();
+        let c = Config::parse(&format!("layout {{ gaps 20; }}\ninclude {:?}\n", file.display().to_string())).unwrap();
+        assert_eq!(c.theme, ThemeName::Tiles);
+        assert_eq!(c.layout.gaps, 4);
+        assert_eq!(c.includes, vec![file.clone()]);
+        let c = Config::parse("include \"/nonexistent/measwm.kdl\"").unwrap();
+        assert_eq!(c.layout.gaps, 12);
+        std::fs::write(&file, "layout { gaps \"wide\"; }").unwrap();
+        assert!(Config::parse(&format!("include {:?}", file.display().to_string())).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
