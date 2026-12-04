@@ -34,7 +34,12 @@
         ];
         # EGL and fonts are found at run time
         postFixup = ''
-          patchelf --add-rpath ${lib.makeLibraryPath [ pkgs.libglvnd pkgs.wayland ]} $out/bin/measwm
+          patchelf --add-rpath ${
+            lib.makeLibraryPath [
+              pkgs.libglvnd
+              pkgs.wayland
+            ]
+          } $out/bin/measwm
         '';
         postInstall = ''
           install -Dm644 resources/measwm.desktop $out/share/wayland-sessions/measwm.desktop
