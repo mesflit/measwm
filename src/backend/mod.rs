@@ -67,3 +67,14 @@ pub fn render(state: &mut State, o: &Output) {
     }
     state.backend = backend;
 }
+
+/// Copies `o` for the screen copies that wait for it.
+pub fn capture(state: &mut State, o: &Output) {
+    let mut backend = std::mem::replace(&mut state.backend, Backend::None);
+    match &mut backend {
+        Backend::Winit(w) => w.capture(state, o),
+        Backend::Udev(u) => u.capture(state, o),
+        Backend::None => {}
+    }
+    state.backend = backend;
+}

@@ -6,7 +6,7 @@ use smithay::{
     backend::{
         allocator::dmabuf::Dmabuf,
         egl::EGLDevice,
-        renderer::{damage::OutputDamageTracker, gles::GlesRenderer, ImportDma, ImportMemWl},
+        renderer::{damage::OutputDamageTracker, gles::{GlesRenderer, GlesTexture}, ImportDma, ImportMemWl},
         winit::{self, WinitEvent, WinitEventLoop, WinitGraphicsBackend},
     },
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
@@ -115,6 +115,10 @@ impl Winit {
 
     pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
         self.backend.renderer().import_dmabuf(dmabuf, None).is_ok()
+    }
+
+    pub fn capture(&mut self, state: &mut State, o: &Output) {
+        crate::screencopy::fulfil::<_, GlesTexture>(state, self.backend.renderer(), o);
     }
 
     pub fn render(&mut self, state: &mut State, o: &smithay::output::Output) {

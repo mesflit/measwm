@@ -10,6 +10,8 @@
 
 use std::{collections::HashMap, path::Path, time::Duration};
 
+use smithay::backend::renderer::gles::GlesTexture;
+
 use smithay::{
     backend::{
         allocator::{
@@ -597,6 +599,22 @@ impl Udev {
             Err(e) => warn!("frame: {e:?}"),
         }
         state.vblank(&o);
+    }
+
+    pub fn capture(&mut self, state: &mut State, o: &Output) {
+        let Some(id) = o.user_data().get::<OutputId>().copied() else { return };
+        let primary_gpu = self.primary_gpu;
+        let Some(dev) = self.devices.get(&id.node) else { return };
+        let render_node = dev.render_node.unwrap_or(primary_gpu);
+        let renderer = if render_node == primary_gpu {
+            self.gpus.single_renderer(&render_node)
+        } else {
+            self.gpus.renderer(&primary_gpu, &render_node, Fourcc::Argb8888)
+        };
+        match renderer {
+            Ok(mut r) => crate::screencopy::fulfil::<_, GlesTexture>(state, &mut r, o),
+            Err(e) => warn!("screen copy: {e}"),
+        }
     }
 
     pub fn render(&mut self, state: &mut State, o: &Output) {

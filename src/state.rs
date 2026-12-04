@@ -248,6 +248,8 @@ pub struct State {
     pub lock_surfaces: Vec<(Output, LockSurface)>,
     /// Surfaces that keep the session from idling while they are shown.
     pub inhibitors: Vec<WlSurface>,
+    /// Screen copies waiting for their output's next frame.
+    pub screencopies: Vec<crate::screencopy::Copy>,
 
     #[allow(dead_code)]
     pub seat: Seat<State>,
@@ -309,6 +311,7 @@ impl State {
         let lock_state = SessionLockManagerState::new::<Self, _>(&dh, |_| true);
         let idle_notifier_state = IdleNotifierState::new(&dh, loop_handle.clone());
         let idle_inhibit_state = IdleInhibitManagerState::new::<Self>(&dh);
+        crate::screencopy::create_global(&dh);
 
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&dh, backend.seat_name());
@@ -378,6 +381,7 @@ impl State {
             lock: Lock::Unlocked,
             lock_surfaces: Vec::new(),
             inhibitors: Vec::new(),
+            screencopies: Vec::new(),
             seat,
             pointer,
             keyboard,
@@ -472,6 +476,9 @@ impl State {
 
     pub fn remove_output(&mut self, output: &Output) {
         self.lock_surfaces.retain(|(o, _)| o != output);
+        let (gone, rest) = std::mem::take(&mut self.screencopies).into_iter().partition(|c| c.is_for(output));
+        self.screencopies = rest;
+        gone.into_iter().for_each(crate::screencopy::Copy::fail);
         self.space.unmap_output(output);
         self.layout.remove_output(output);
         self.relayout();
@@ -543,6 +550,9 @@ impl State {
         }
         self.prepare_solids(o);
         crate::backend::render(self, o);
+        if self.screencopies.iter().any(|c| c.is_for(o)) {
+            crate::backend::capture(self, o);
+        }
         // The screen is blank now: tell the locker it may go on.
         self.confirm_lock();
     }

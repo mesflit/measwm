@@ -12,6 +12,7 @@ mod layout;
 mod lock;
 mod menu;
 mod render;
+mod screencopy;
 mod snapshot;
 mod state;
 mod status;
