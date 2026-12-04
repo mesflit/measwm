@@ -107,6 +107,9 @@ struct Surface {
     global: GlobalId,
     connector: connector::Handle,
     feedback: Option<Feedback>,
+    /// After a frame failed, everything is composited for a while: some
+    /// client buffers pass the display's test yet fail on screen.
+    scanout_off_until: Option<std::time::Instant>,
 }
 
 struct Device {
@@ -190,10 +193,19 @@ impl Udev {
         }
     }
 
+    /// A buffer any GPU can read is fine: frames copy between GPUs as needed.
+    /// Saying no ends a client that made it with create_immed, so every GPU
+    /// is asked before that.
     pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
-        self.gpus
-            .single_renderer(&self.primary_gpu)
-            .is_ok_and(|mut r| r.import_dmabuf(dmabuf, None).is_ok())
+        let mut nodes = vec![self.primary_gpu];
+        nodes.extend(self.devices.values().filter_map(|d| d.render_node).filter(|n| *n != self.primary_gpu));
+        for node in nodes {
+            if self.gpus.single_renderer(&node).is_ok_and(|mut r| r.import_dmabuf(dmabuf, None).is_ok()) {
+                return true;
+            }
+        }
+        warn!(format = ?smithay::backend::allocator::Buffer::format(dmabuf), "no GPU can read a client's buffer");
+        false
     }
 
     pub fn apply_input_config(&mut self, cfg: &Input) {
@@ -532,6 +544,7 @@ impl Udev {
                 global,
                 connector: info.handle(),
                 feedback,
+                scanout_off_until: None,
             },
         );
         info!(output = name, mode = ?(mode.size.w, mode.size.h, mode.refresh), scale, "output on");
@@ -602,7 +615,19 @@ impl Udev {
     }
 
     pub fn capture(&mut self, state: &mut State, o: &Output) {
+        self.read_back(state, o, |s, r, o| crate::screencopy::fulfil::<_, GlesTexture>(s, r, o));
+    }
+
+    pub fn backdrop(&mut self, state: &mut State, o: &Output) {
+        self.read_back(state, o, |s, r, o| crate::screencopy::backdrop::<_, GlesTexture>(s, r, o));
+    }
+
+    /// Runs `f` with the renderer that draws `o`, to read pixels back.
+    fn read_back(&mut self, state: &mut State, o: &Output, f: impl FnOnce(&mut State, &mut Renderer<'_>, &Output)) {
         let Some(id) = o.user_data().get::<OutputId>().copied() else { return };
+        if !self.session.is_active() {
+            return;
+        }
         let primary_gpu = self.primary_gpu;
         let Some(dev) = self.devices.get(&id.node) else { return };
         let render_node = dev.render_node.unwrap_or(primary_gpu);
@@ -612,8 +637,8 @@ impl Udev {
             self.gpus.renderer(&primary_gpu, &render_node, Fourcc::Argb8888)
         };
         match renderer {
-            Ok(mut r) => crate::screencopy::fulfil::<_, GlesTexture>(state, &mut r, o),
-            Err(e) => warn!("screen copy: {e}"),
+            Ok(mut r) => f(state, &mut r, o),
+            Err(e) => warn!("reading the screen back: {e}"),
         }
     }
 
@@ -651,9 +676,12 @@ impl Udev {
             }
         };
         let (elements, clear) = render::output_elements(state, &mut renderer, o);
+        let now_i = std::time::Instant::now();
+        let scanout = s.scanout_off_until.is_none_or(|t| now_i >= t);
+        let flags = if scanout { FrameFlags::DEFAULT } else { FrameFlags::empty() };
         let result = s
             .drm_output
-            .render_frame(&mut renderer, &elements, clear, FrameFlags::DEFAULT)
+            .render_frame(&mut renderer, &elements, clear, flags)
             .map(|r| (r.is_empty, r.states))
             .map_err(|e| match e {
                 smithay::backend::drm::compositor::RenderFrameError::PrepareFrame(e) => Some(SwapBuffersError::from(e)),
@@ -689,11 +717,11 @@ impl Udev {
                     Ok(()) => state.frame_queued(o),
                     Err(e) => {
                         warn!("queue frame: {e:?}");
-                        state.frame_failed(o);
+                        retry(state, o, s, scanout);
                     }
                 }
             }
-            Err(None) => state.frame_failed(o),
+            Err(None) => retry(state, o, s, scanout),
             Err(Some(e)) => {
                 match &e {
                     SwapBuffersError::ContextLost(inner) if matches!(inner.downcast_ref::<DrmError>(), Some(DrmError::TestFailed(_))) => {
@@ -712,11 +740,28 @@ impl Udev {
                     }
                     _ => {
                         warn!("render: {e}");
-                        state.frame_failed(o);
+                        retry(state, o, s, scanout);
                     }
                 }
             }
         }
+    }
+}
+
+/// A frame that failed is drawn again: at once without direct scan-out if
+/// it was on, else a little later. The screen never stays frozen.
+fn retry(state: &mut State, o: &Output, s: &mut Surface, scanout: bool) {
+    state.frame_failed(o);
+    if scanout {
+        warn!(output = o.name(), "a frame failed; compositing everything for a while");
+        s.scanout_off_until = Some(std::time::Instant::now() + Duration::from_secs(10));
+        state.queue_redraw(o);
+    } else {
+        let o = o.clone();
+        let _ = state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(100)), move |_, _, state| {
+            state.queue_redraw(&o);
+            TimeoutAction::Drop
+        });
     }
 }
 

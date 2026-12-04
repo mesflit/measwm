@@ -314,3 +314,131 @@ where
     }
     Ok(out)
 }
+
+/// How much smaller than the output the backdrop is kept.
+const BACKDROP_DOWNSCALE: usize = 4;
+
+/// Draws the desktop as it would be without the menu, shrinks and blurs it,
+/// and keeps it as the menu's backdrop until the menu closes.
+pub fn backdrop<R, T>(state: &mut State, renderer: &mut R, o: &Output)
+where
+    R: Renderer + ImportAll + ImportMem + Offscreen<T> + Bind<T> + ExportMem,
+    R::TextureId: Send + Clone + 'static,
+    MeasElement<R>: RenderElement<R>,
+{
+    let (Some(size), Some(geo)) = (output_size(o), state.output_geometry(o)) else { return };
+    let scale = o.current_scale().fractional_scale();
+    let t0 = std::time::Instant::now();
+    state.hide_menu.set(true);
+    let (elements, clear) = render::output_elements(state, renderer, o);
+    state.hide_menu.set(false);
+    let pointer = elements.iter().take_while(|e| e.kind() == Kind::Cursor).count();
+    let pixels = match read_back(renderer, size, scale, &elements[pointer..], clear) {
+        Ok(p) => p,
+        Err(e) => {
+            warn!("menu backdrop: {e}");
+            return;
+        }
+    };
+    drop(elements);
+    let (mut small, w, h) = downscale(&pixels, size.w as usize, size.h as usize, BACKDROP_DOWNSCALE);
+    // Three box passes come close to a Gaussian.
+    let radius = (6.0 * scale).round().max(2.0) as usize;
+    for _ in 0..3 {
+        box_blur(&mut small, w, h, radius);
+    }
+    let canvas = crate::ui::canvas::Canvas {
+        w: w as i32,
+        h: h as i32,
+        scale: 1.0,
+        px: small,
+    };
+    let rect = (0.0, 0.0, geo.size.w as f64, geo.size.h as f64);
+    crate::state::output_state(o).backdrop = Some(crate::state::UiLayer::new(&canvas, rect, true));
+    tracing::debug!(ms = t0.elapsed().as_secs_f64() * 1000.0, "menu backdrop");
+}
+
+/// Averages `f`×`f` blocks of BGRX pixels.
+fn downscale(px: &[u8], w: usize, h: usize, f: usize) -> (Vec<u8>, usize, usize) {
+    let (sw, sh) = ((w / f).max(1), (h / f).max(1));
+    let mut out = vec![255u8; sw * sh * 4];
+    let mut acc = vec![0u32; sw * 3];
+    for sy in 0..sh {
+        acc.fill(0);
+        for y in sy * f..((sy + 1) * f).min(h) {
+            let row = &px[y * w * 4..][..w * 4];
+            for (sx, a) in acc.chunks_exact_mut(3).enumerate() {
+                for p in row[sx * f * 4..((sx + 1) * f).min(w) * 4].chunks_exact(4) {
+                    a[0] += p[0] as u32;
+                    a[1] += p[1] as u32;
+                    a[2] += p[2] as u32;
+                }
+            }
+        }
+        let n = (f * f) as u32;
+        for (sx, a) in acc.chunks_exact(3).enumerate() {
+            let o = &mut out[(sy * sw + sx) * 4..][..3];
+            o[0] = (a[0] / n) as u8;
+            o[1] = (a[1] / n) as u8;
+            o[2] = (a[2] / n) as u8;
+        }
+    }
+    (out, sw, sh)
+}
+
+/// One horizontal and one vertical running-sum pass, edges clamped.
+fn box_blur(px: &mut [u8], w: usize, h: usize, r: usize) {
+    let mut line = vec![0u8; w.max(h) * 4];
+    let pass = |px: &mut [u8], line: &mut [u8], n: usize, at: &dyn Fn(usize) -> usize| {
+        let d = (2 * r + 1) as u32;
+        for i in 0..n {
+            line[i * 4..i * 4 + 4].copy_from_slice(&px[at(i)..at(i) + 4]);
+        }
+        let get = |i: isize, c: usize| line[(i.clamp(0, n as isize - 1) as usize) * 4 + c] as u32;
+        for c in 0..3 {
+            let mut sum: u32 = (-(r as isize)..=r as isize).map(|i| get(i, c)).sum();
+            for i in 0..n {
+                px[at(i) + c] = (sum / d) as u8;
+                sum += get(i as isize + r as isize + 1, c);
+                sum -= get(i as isize - r as isize, c);
+            }
+        }
+    };
+    for y in 0..h {
+        pass(px, &mut line, w, &|x| (y * w + x) * 4);
+    }
+    for x in 0..w {
+        pass(px, &mut line, h, &|y| (y * w + x) * 4);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blur_keeps_flat_colour_and_spreads_a_dot() {
+        let (w, h) = (9, 5);
+        let mut px = vec![0u8; w * h * 4];
+        for p in px.chunks_exact_mut(4) {
+            p.copy_from_slice(&[10, 20, 30, 255]);
+        }
+        box_blur(&mut px, w, h, 2);
+        assert!(px.chunks_exact(4).all(|p| p == [10, 20, 30, 255]));
+
+        let mut px = vec![0u8; w * h * 4];
+        px[(2 * w + 4) * 4] = 250;
+        box_blur(&mut px, w, h, 1);
+        assert_eq!(px[(2 * w + 4) * 4], 250 / 9);
+        assert_eq!(px[(1 * w + 3) * 4], 250 / 9);
+        assert_eq!(px[0], 0);
+    }
+
+    #[test]
+    fn downscale_averages_blocks() {
+        let px: Vec<u8> = [[0, 0, 0, 255], [100, 100, 100, 255], [200, 200, 200, 255], [100, 100, 100, 255]].concat();
+        let (out, w, h) = downscale(&px, 2, 2, 2);
+        assert_eq!((w, h), (1, 1));
+        assert_eq!(out, vec![100, 100, 100, 255]);
+    }
+}

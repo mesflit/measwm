@@ -170,6 +170,8 @@ pub struct OutputState {
     pub sky: Option<(UiLayer, (i32, i32), ThemeName, u32)>,
     pub borders: [SolidColorBuffer; 4],
     pub dim: SolidColorBuffer,
+    /// The blurred desktop behind the open menu.
+    pub backdrop: Option<UiLayer>,
     pub launcher_gen: u64,
     /// Physical size and scale the UI was last drawn for.
     pub ui_scale: f64,
@@ -250,6 +252,8 @@ pub struct State {
     pub inhibitors: Vec<WlSurface>,
     /// Screen copies waiting for their output's next frame.
     pub screencopies: Vec<crate::screencopy::Copy>,
+    /// Set while the desktop is drawn for the menu's backdrop.
+    pub hide_menu: std::cell::Cell<bool>,
 
     #[allow(dead_code)]
     pub seat: Seat<State>,
@@ -382,6 +386,7 @@ impl State {
             lock_surfaces: Vec::new(),
             inhibitors: Vec::new(),
             screencopies: Vec::new(),
+            hide_menu: Default::default(),
             seat,
             pointer,
             keyboard,
@@ -418,8 +423,8 @@ impl State {
         handle
             .insert_source(Generic::new(display, Interest::READ, Mode::Level), |_, display, state| {
                 // SAFETY: the display is never dropped while the loop runs.
-                unsafe {
-                    display.get_mut().dispatch_clients(state).unwrap();
+                if let Err(e) = unsafe { display.get_mut().dispatch_clients(state) } {
+                    warn!("reading from clients: {e}");
                 }
                 Ok(PostAction::Continue)
             })
@@ -549,6 +554,10 @@ impl State {
             self.relayout();
         }
         self.prepare_solids(o);
+        let menu_here = self.menu.open && self.layout.active_output() == Some(o);
+        if menu_here && self.config.blur && output_state(o).backdrop.is_none() {
+            crate::backend::backdrop(self, o);
+        }
         crate::backend::render(self, o);
         if self.screencopies.iter().any(|c| c.is_for(o)) {
             crate::backend::capture(self, o);
@@ -839,6 +848,9 @@ impl State {
 
     pub fn close_menu(&mut self) {
         self.menu.close();
+        for o in self.space.outputs() {
+            output_state(o).backdrop = None;
+        }
         self.ui_gen += 1;
         self.update_focus();
         self.refresh_pointer_focus();

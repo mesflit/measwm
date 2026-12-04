@@ -191,6 +191,8 @@ pub struct Config {
     pub input: Input,
     pub outputs: Vec<OutputConfig>,
     pub xwayland: bool,
+    /// The desktop behind the menu is blurred.
+    pub blur: bool,
     pub spawn_at_startup: Vec<Vec<String>>,
     pub environment: Vec<(String, String)>,
     pub binds: Vec<Bind>,
@@ -245,6 +247,7 @@ impl Config {
             },
             outputs: Vec::new(),
             xwayland: true,
+            blur: true,
             spawn_at_startup: Vec::new(),
             environment: Vec::new(),
             binds: Vec::new(),
@@ -408,6 +411,7 @@ impl Config {
                 self.outputs.push(o);
             }
             "xwayland" => self.xwayland = bool_arg(n)?,
+            "blur" => self.blur = bool_arg(n)?,
             "spawn-at-startup" => {
                 let cmd = strings(n)?;
                 if cmd.is_empty() {

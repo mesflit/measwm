@@ -117,6 +117,10 @@ impl Winit {
         self.backend.renderer().import_dmabuf(dmabuf, None).is_ok()
     }
 
+    pub fn backdrop(&mut self, state: &mut State, o: &Output) {
+        crate::screencopy::backdrop::<_, GlesTexture>(state, self.backend.renderer(), o);
+    }
+
     pub fn capture(&mut self, state: &mut State, o: &Output) {
         crate::screencopy::fulfil::<_, GlesTexture>(state, self.backend.renderer(), o);
     }

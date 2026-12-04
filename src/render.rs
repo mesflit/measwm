@@ -72,7 +72,9 @@ where
 {
     let (x, y, w, h) = l.rect;
     let size: Size<i32, Logical> = ((w.round() as i32).max(1), (h.round() as i32).max(1)).into();
-    MemoryRenderBufferRenderElement::from_buffer(renderer, phys((x, y), scale), &l.buffer, None, None, Some(size), Kind::Unspecified)
+    // The whole texture, stretched over the rect: it may be drawn at any density.
+    let src = smithay::utils::Rectangle::from_size((l.px.0 as f64, l.px.1 as f64).into());
+    MemoryRenderBufferRenderElement::from_buffer(renderer, phys((x, y), scale), &l.buffer, None, Some(src), Some(size), Kind::Unspecified)
         .ok()
         .map(MeasElement::Memory)
 }
@@ -283,7 +285,7 @@ where
     layer(&mut out, renderer, Layer::Overlay);
 
     let monitor = state.layout.monitor_for(o);
-    let menu_here = state.menu.open && state.layout.active_output() == Some(o);
+    let menu_here = state.menu.open && state.layout.active_output() == Some(o) && !state.hide_menu.get();
 
     // A fullscreen window alone: no bar, no sky, nothing to composite.
     if let Some(fs) = monitor.and_then(|m| m.ws().fullscreen.as_ref()).filter(|_| !menu_here) {
@@ -315,6 +317,10 @@ where
             1.0,
             Kind::Unspecified,
         )));
+        // Opaque: what lies behind it is skipped.
+        if let Some(b) = &st.backdrop {
+            out.extend(ui_element(renderer, b, scale));
+        }
     }
     if let Some(l) = &st.line {
         out.extend(ui_element(renderer, l, scale));

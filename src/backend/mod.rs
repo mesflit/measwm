@@ -68,6 +68,17 @@ pub fn render(state: &mut State, o: &Output) {
     state.backend = backend;
 }
 
+/// Draws the blurred desktop behind the menu on `o`.
+pub fn backdrop(state: &mut State, o: &Output) {
+    let mut backend = std::mem::replace(&mut state.backend, Backend::None);
+    match &mut backend {
+        Backend::Winit(w) => w.backdrop(state, o),
+        Backend::Udev(u) => u.backdrop(state, o),
+        Backend::None => {}
+    }
+    state.backend = backend;
+}
+
 /// Copies `o` for the screen copies that wait for it.
 pub fn capture(state: &mut State, o: &Output) {
     let mut backend = std::mem::replace(&mut state.backend, Backend::None);

@@ -73,6 +73,9 @@ input {
 // }
 // output "HDMI-A-1" { off; }
 
+// The desktop behind the menu is blurred: one copy when it opens.
+blur #true
+
 // X11 apps run through xwayland-satellite when it is installed.
 xwayland #true
 

@@ -95,6 +95,7 @@ fn main() -> ExitCode {
         )
         .init();
 
+    install_crash_log();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -148,4 +149,24 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("event loop: {e}"))?;
     info!("bye");
     Ok(())
+}
+
+/// A crash leaves its reason in $XDG_STATE_HOME/measwm/crash.log, as the
+/// session's own output is often nowhere to be seen.
+fn install_crash_log() {
+    let dir = std::env::var_os("XDG_STATE_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state")))
+        .map(|d| d.join("measwm"));
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let bt = std::backtrace::Backtrace::force_capture();
+        error!("measwm crashed: {info}");
+        if let Some(dir) = &dir {
+            let _ = std::fs::create_dir_all(dir);
+            let text = format!("measwm {} crashed: {info}\n\n{bt}\n", env!("CARGO_PKG_VERSION"));
+            let _ = std::fs::write(dir.join("crash.log"), text);
+        }
+        default(info);
+    }));
 }
