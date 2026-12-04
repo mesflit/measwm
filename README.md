@@ -91,7 +91,15 @@ input {
 binds {
     Super+B { spawn "firefox"; }
 }
+
+// Applied on top; skipped while the file does not exist.
+include "~/.config/mesale/measwm.kdl"
 ```
+
+`include` lets a settings app keep its own file: changes to it reload like
+the main file, and output scale, mode and on/off apply at once. measwm lists
+its displays, their modes and scales in `$XDG_RUNTIME_DIR/measwm/outputs.json`
+for such apps. On Mesale OS this is how Mesale Center sets everything.
 
 ## Performance
 
@@ -128,7 +136,9 @@ AMD, Intel and NVIDIA through DRM/KMS and GBM:
 xdg-shell, xdg-decoration (no title bars), wlr-layer-shell, viewporter,
 fractional-scale, presentation-time, linux-dmabuf v4, linux-drm-syncobj,
 data-device, primary-selection, wlr-data-control, relative-pointer,
-pointer-constraints, cursor-shape, xdg-activation, xdg-output. X11 apps work
+pointer-constraints, cursor-shape, xdg-activation, xdg-output,
+ext-session-lock (swaylock, hyprlock, gtklock), ext-idle-notify (swayidle),
+idle-inhibit, wlr-screencopy (grim, wf-recorder, screen sharing portals). X11 apps work
 through [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite)
 when it is installed.
 
@@ -156,11 +166,17 @@ Serif and JetBrains Mono, with fallbacks).
 
 ## Limits
 
-- Glass panels are translucent, not blurred yet.
+- The desktop behind the menu is blurred from one copy taken when it opens;
+  the bar's glass is translucent over the sky, not blurred.
 - Text has no complex shaping: Latin, Greek and Cyrillic are fine, but
   scripts such as Arabic are not.
 - Window corners are square; only measwm's own UI is rounded.
-- There is no lock screen of its own; use a layer-shell locker.
+- No lock screen of its own: Super+Escape runs swaylock. A locker that
+  crashes leaves the session locked, and a new one may take over.
+- Screen copies are into shared memory only (no dmabuf copies), and there is
+  no wlr-output-management: displays are set in the configuration.
+
+A crash writes its reason to `~/.local/state/measwm/crash.log`.
 
 ## License
 

@@ -57,6 +57,17 @@ impl Backend {
     }
 }
 
+/// Applies the outputs' configuration to the displays that are on.
+pub fn apply_output_config(state: &mut State) {
+    let mut backend = std::mem::replace(&mut state.backend, Backend::None);
+    match &mut backend {
+        Backend::Udev(u) => u.apply_output_config(state),
+        Backend::Winit(w) => w.apply_output_config(state),
+        Backend::None => {}
+    }
+    state.backend = backend;
+}
+
 /// Draws `o` with whichever backend runs.
 pub fn render(state: &mut State, o: &Output) {
     let mut backend = std::mem::replace(&mut state.backend, Backend::None);

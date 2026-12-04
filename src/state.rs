@@ -476,7 +476,37 @@ impl State {
         self.layout.add_output(output.clone());
         self.relayout();
         self.reconfigure_lock_surfaces();
+        self.write_outputs();
         self.queue_redraw(output);
+    }
+
+    /// $XDG_RUNTIME_DIR/measwm/outputs.json: the displays, their modes and
+    /// scales, for settings apps. Turned-off displays are not listed.
+    pub fn write_outputs(&self) {
+        let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("measwm")) else { return };
+        let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+        let mut items = Vec::new();
+        for o in self.space.outputs() {
+            let p = o.physical_properties();
+            let mode = |m: smithay::output::Mode| format!("[{}, {}, {}]", m.size.w, m.size.h, m.refresh);
+            let mut modes: Vec<String> = o.modes().into_iter().map(mode).collect();
+            modes.dedup();
+            items.push(format!(
+                "{{\"name\": {}, \"make\": {}, \"model\": {}, \"scale\": {}, \"mode\": {}, \"modes\": [{}]}}",
+                q(&o.name()),
+                q(&p.make),
+                q(&p.model),
+                o.current_scale().fractional_scale(),
+                o.current_mode().map(mode).unwrap_or_else(|| "null".into()),
+                modes.join(", ")
+            ));
+        }
+        let text = format!("[\n  {}\n]\n", items.join(",\n  "));
+        let _ = std::fs::create_dir_all(&dir);
+        let tmp = dir.join("outputs.json.new");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, dir.join("outputs.json"));
+        }
     }
 
     pub fn remove_output(&mut self, output: &Output) {
@@ -487,6 +517,7 @@ impl State {
         self.space.unmap_output(output);
         self.layout.remove_output(output);
         self.relayout();
+        self.write_outputs();
     }
 
     /// From the configuration, or to the right of the outputs already there.
@@ -1083,6 +1114,10 @@ impl State {
                     keyboard.change_repeat_info(kb.repeat_rate, kb.repeat_delay);
                 }
                 self.backend.apply_input_config(&self.config.input);
+                crate::backend::apply_output_config(self);
+                self.reconfigure_lock_surfaces();
+                self.reset_redraw_all();
+                self.write_outputs();
                 self.apply_theme();
             }
             Err(e) => {

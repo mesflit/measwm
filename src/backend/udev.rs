@@ -10,7 +10,7 @@
 
 use std::{collections::HashMap, path::Path, time::Duration};
 
-use smithay::backend::renderer::gles::GlesTexture;
+use smithay::{backend::renderer::gles::GlesTexture, desktop::layer_map_for_output};
 
 use smithay::{
     backend::{
@@ -110,6 +110,9 @@ struct Surface {
     /// After a frame failed, everything is composited for a while: some
     /// client buffers pass the display's test yet fail on screen.
     scanout_off_until: Option<std::time::Instant>,
+    /// What the display offers, and the scale its density suggests.
+    modes: Vec<smithay::reexports::drm::control::Mode>,
+    auto_scale: f64,
 }
 
 struct Device {
@@ -477,12 +480,13 @@ impl Udev {
         let Some(dev) = self.devices.get_mut(&node) else { return };
         let name = format!("{}-{}", info.interface().as_str(), info.interface_id());
         let cfg = state.config.output(&name).cloned().unwrap_or_default();
-        dev.connectors.insert(info.handle(), crtc);
         if cfg.off {
+            // Not taken: turning it on in the configuration finds it free.
             info!(output = name, "turned off in the configuration");
             return;
         }
-        let Some(drm_mode) = pick_mode(&info, &cfg) else {
+        dev.connectors.insert(info.handle(), crtc);
+        let Some(drm_mode) = pick_mode(info.modes(), &cfg) else {
             warn!(output = name, "no modes");
             return;
         };
@@ -498,7 +502,11 @@ impl Udev {
                 model,
             },
         );
-        let scale = cfg.scale.unwrap_or_else(|| guess_scale(mode.size.w, mm_w));
+        let auto_scale = guess_scale(mode.size.w, mm_w);
+        let scale = cfg.scale.unwrap_or(auto_scale);
+        for m in info.modes() {
+            output.add_mode(WlMode::from(*m));
+        }
         output.set_preferred(mode);
         output.change_current_state(Some(mode), None, Some(Scale::Fractional(scale)), None);
         output.user_data().insert_if_missing(|| OutputId { node, crtc });
@@ -545,10 +553,58 @@ impl Udev {
                 connector: info.handle(),
                 feedback,
                 scanout_off_until: None,
+                modes: info.modes().to_vec(),
+                auto_scale,
             },
         );
         info!(output = name, mode = ?(mode.size.w, mode.size.h, mode.refresh), scale, "output on");
         state.add_output(&output);
+    }
+
+    /// The configuration changed: displays turn off or on, change mode and scale.
+    pub fn apply_output_config(&mut self, state: &mut State) {
+        let primary_gpu = self.primary_gpu;
+        let nodes: Vec<DrmNode> = self.devices.keys().copied().collect();
+        for node in nodes {
+            let Some(dev) = self.devices.get(&node) else { continue };
+            let off: Vec<connector::Handle> = dev
+                .surfaces
+                .values()
+                .filter(|s| state.config.output(&s.output.name()).is_some_and(|c| c.off))
+                .map(|s| s.connector)
+                .collect();
+            for c in off {
+                self.connector_disconnected(state, node, c);
+            }
+            let Some(dev) = self.devices.get_mut(&node) else { continue };
+            let render_node = dev.render_node.unwrap_or(primary_gpu);
+            for s in dev.surfaces.values_mut() {
+                let o = s.output.clone();
+                let cfg = state.config.output(&o.name()).cloned().unwrap_or_default();
+                let scale = cfg.scale.unwrap_or(s.auto_scale);
+                if o.current_scale().fractional_scale() != scale {
+                    info!(output = o.name(), scale, "scale");
+                    o.change_current_state(None, None, Some(Scale::Fractional(scale)), None);
+                    layer_map_for_output(&o).arrange();
+                }
+                let Some(m) = pick_mode(&s.modes, &cfg) else { continue };
+                let mode = WlMode::from(m);
+                if o.current_mode() == Some(mode) {
+                    continue;
+                }
+                let Ok(mut renderer) = self.gpus.single_renderer(&render_node) else { continue };
+                match s.drm_output.use_mode::<_, MeasElement<Renderer<'_>>>(m, &mut renderer, &DrmOutputRenderElements::default()) {
+                    Ok(()) => {
+                        info!(output = o.name(), mode = ?(mode.size.w, mode.size.h, mode.refresh), "mode");
+                        o.change_current_state(Some(mode), None, None, None);
+                        o.set_preferred(mode);
+                    }
+                    Err(e) => warn!(output = o.name(), "could not change the mode: {e}"),
+                }
+            }
+            // Displays the configuration turned back on.
+            self.device_changed(state, node);
+        }
     }
 
     fn connector_disconnected(&mut self, state: &mut State, node: DrmNode, conn: connector::Handle) {
@@ -779,8 +835,7 @@ fn configure_device(d: &mut InputDevice, cfg: &Input) {
 }
 
 /// The configured mode if the display has it, else its preferred one.
-fn pick_mode(info: &connector::Info, cfg: &OutputConfig) -> Option<smithay::reexports::drm::control::Mode> {
-    let modes = info.modes();
+fn pick_mode(modes: &[smithay::reexports::drm::control::Mode], cfg: &OutputConfig) -> Option<smithay::reexports::drm::control::Mode> {
     if let Some((w, h, rate)) = cfg.mode {
         let fits = modes.iter().filter(|m| {
             let (mw, mh) = m.size();

@@ -117,6 +117,14 @@ impl Winit {
         self.backend.renderer().import_dmabuf(dmabuf, None).is_ok()
     }
 
+    pub fn apply_output_config(&mut self, state: &mut State) {
+        let scale = state.config.output(OUTPUT_NAME).and_then(|o| o.scale).unwrap_or(1.0);
+        if self.output.current_scale().fractional_scale() != scale {
+            self.output.change_current_state(None, None, Some(Scale::Fractional(scale)), None);
+            smithay::desktop::layer_map_for_output(&self.output).arrange();
+        }
+    }
+
     pub fn backdrop(&mut self, state: &mut State, o: &Output) {
         crate::screencopy::backdrop::<_, GlesTexture>(state, self.backend.renderer(), o);
     }
