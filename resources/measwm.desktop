@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=measwm
+Comment=A scrolling Wayland compositor with its own bar and app menu
+Exec=measwm
+Type=Application
+DesktopNames=measwm

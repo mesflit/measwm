@@ -1,0 +1,48 @@
+[package]
+name = "measwm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "A fast Wayland compositor with a built-in bar and app menu, made for Mesale OS"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/mesflit/measwm"
+readme = "README.md"
+categories = ["gui"]
+keywords = ["wayland", "compositor", "window-manager", "tiling"]
+
+[dependencies]
+fontdue = { version = "0.9", default-features = false, features = ["std", "simd"] }
+libc = "0.2"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "ansi"] }
+xcursor = "0.3"
+
+[dependencies.smithay]
+version = "0.7"
+default-features = false
+features = [
+    "backend_drm",
+    "backend_gbm",
+    "backend_egl",
+    "backend_libinput",
+    "backend_udev",
+    "backend_session_libseat",
+    "backend_winit",
+    "desktop",
+    "renderer_gl",
+    "renderer_multi",
+    "wayland_frontend",
+]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+
+# Fast incremental builds while developing, but keep the heavy crates optimized
+# so a debug build still runs smoothly when nested in another session.
+[profile.dev.package."*"]
+opt-level = 2
