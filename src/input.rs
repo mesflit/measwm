@@ -342,6 +342,7 @@ impl State {
         }
 
         let pointer = self.pointer.clone();
+        self.pointer_at = to;
         pointer.motion(self, under.clone(), &MotionEvent { location: to, serial, time });
         pointer.frame(self);
 
@@ -369,6 +370,7 @@ impl State {
             self.cursor_status = smithay::input::pointer::CursorImageStatus::default_named();
         }
         let pointer = self.pointer.clone();
+        self.pointer_at = at;
         pointer.motion(self, under, &MotionEvent { location: at, serial, time });
         pointer.frame(self);
     }

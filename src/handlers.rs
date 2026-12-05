@@ -363,8 +363,11 @@ impl SeatHandler for State {
 }
 
 impl State {
+    /// Also called from inside the pointer's own calls (a cursor change
+    /// while focus moves), where asking the pointer would deadlock: the
+    /// location measwm last gave it is used instead.
     pub fn queue_redraw_pointer_output(&mut self) {
-        let p = self.pointer.current_location();
+        let p = self.pointer_at;
         if let Some(o) = self.output_at(p) {
             self.queue_redraw(&o);
         }
@@ -697,6 +700,7 @@ pub fn fixup_pointer(state: &mut State) {
         if let Some(g) = state.layout.active_output().and_then(|o| state.output_geometry(o)) {
             let c = g.loc.to_f64() + g.size.to_f64().downscale(2.0).to_point();
             state.pointer.set_location(c);
+            state.pointer_at = c;
         }
     }
     let _ = output_state;

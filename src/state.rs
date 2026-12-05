@@ -260,6 +260,9 @@ pub struct State {
     pub pointer: PointerHandle<State>,
     pub keyboard: KeyboardHandle<State>,
     pub cursor_status: CursorImageStatus,
+    /// Where the pointer is, as measwm last moved it; readable while the
+    /// pointer itself is busy.
+    pub pointer_at: Point<f64, Logical>,
     pub cursors: Cursors,
     /// Key codes whose release must not reach clients, as their press did not.
     pub suppressed_keys: Vec<u32>,
@@ -391,6 +394,7 @@ impl State {
             pointer,
             keyboard,
             cursor_status: CursorImageStatus::default_named(),
+            pointer_at: Point::default(),
             cursors: Cursors::load(),
             suppressed_keys: Vec::new(),
             super_tap: false,
