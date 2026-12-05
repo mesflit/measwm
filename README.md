@@ -10,8 +10,8 @@ there is nothing else to install, configure or keep running.
 ## Two looks, one engine
 
 **horizon** (default): a cobalt sky with stars, glass panels and one floating
-bar. Workspaces show as a constellation, one star per workspace. The menu,
-*Zenith*, rises out of the bar.
+bar. The active workspace is a pill, the others dots. The menu, *Zenith*,
+rises out of the bar: a search field, filters, and apps with their own icons.
 
 | desktop | menu | search |
 |---|---|---|
@@ -152,8 +152,9 @@ nix build .#tree     # the files of the Debian package Mesale OS ships
 ```
 
 Build dependencies: libudev, libinput, libseat, libgbm, libEGL, libxkbcommon,
-libdrm, and fontconfig's `fc-match` at run time to find fonts (Inter, Noto
-Serif and JetBrains Mono, with fallbacks).
+libdrm, and fontconfig's `fc-match` at run time to find fonts (Inter, or Noto
+Sans and DejaVu Sans; JetBrains Mono for commands). App icons come from the
+icon theme (`icon-theme`, else GTK's, then hicolor), PNG or SVG.
 
 - From a text console, `measwm` takes over the displays (needs seatd or
   logind).

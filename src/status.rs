@@ -36,7 +36,7 @@ impl Status {
             v.push(format!("CPU {c}%"));
         }
         if let Some(b) = self.battery {
-            v.push(format!("{} {}", if b.charging { "AC" } else { "BAT" }, b.percent));
+            v.push(format!("{} {}%", if b.charging { "Charging" } else { "Battery" }, b.percent));
         }
         v
     }

@@ -163,7 +163,7 @@ impl State {
                     workspace,
                     windows,
                 };
-                let img = launcher::draw(&lm, t, &self.fonts, s, ow, oh, bar_y);
+                let img = launcher::draw(&lm, t, &self.fonts, &self.icons, s, ow, oh, bar_y);
                 let rect = (img.x as f64, img.y as f64, img.w as f64, img.h as f64);
                 match &mut st.launcher {
                     Some(l) => l.update(&img.canvas, rect),
@@ -187,12 +187,12 @@ impl State {
         let focused = m.and_then(|m| m.ws().focused());
         let (title, app_id) = focused.map(title_and_app_id).unwrap_or_default();
         let n = counts.get(active).copied().unwrap_or(0);
-        let plural = if n == 1 { "WINDOW" } else { "WINDOWS" };
+        let plural = if n == 1 { "window" } else { "windows" };
         let (title, subtitle) = if focused.is_some() {
-            let app = if app_id.is_empty() { "APP".to_owned() } else { short_app_id(&app_id).to_uppercase() };
-            (if title.is_empty() { short_app_id(&app_id).to_owned() } else { title }, format!("{app} · {n} {plural}"))
+            let app = if app_id.is_empty() { "App".to_owned() } else { app_name(&self.apps, &app_id) };
+            (if title.is_empty() { app.clone() } else { title }, format!("{app} · {n} {plural}"))
         } else {
-            ("measwm".to_owned(), format!("WORKSPACE {} · EMPTY", active + 1))
+            ("Desktop".to_owned(), format!("Workspace {} · empty", active + 1))
         };
         bar::BarModel {
             workspaces,
@@ -200,7 +200,7 @@ impl State {
             subtitle,
             status: self.status.labels(),
             clock: status::strftime(&self.config.bar.clock),
-            date: status::strftime(&self.config.bar.date).to_uppercase(),
+            date: status::strftime(&self.config.bar.date),
             launcher_open: self.menu.open && self.layout.active_output() == Some(o),
             notice: self.notice.as_ref().map(|(n, _)| n.clone()),
             max_width: (ow - 40.0) as i32,
@@ -208,9 +208,14 @@ impl State {
     }
 }
 
-/// `org.gnome.Nautilus` → `Nautilus`.
-fn short_app_id(id: &str) -> &str {
-    id.rsplit('.').next().unwrap_or(id)
+/// The name the app's desktop file gives, else `org.gnome.Nautilus` → `Nautilus`.
+fn app_name(apps: &[crate::apps::App], id: &str) -> String {
+    if let Some(a) = apps.iter().find(|a| a.id.eq_ignore_ascii_case(id)) {
+        return a.name.clone();
+    }
+    let short = id.rsplit('.').next().unwrap_or(id);
+    let mut c = short.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 /// Everything on `o`, front to back, and the colour behind it all.

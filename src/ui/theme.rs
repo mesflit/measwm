@@ -40,7 +40,7 @@ impl Theme {
             sky_glow: Rgba::hex(0x2b1dd6),
             // Without blur behind it the glass needs more body to stay readable.
             bar_bg: Rgba::hex(0x120f40).with_alpha(0.82),
-            panel_bg: Rgba::hex(0x120f40).with_alpha(0.90),
+            panel_bg: Rgba::hex(0x120f40).with_alpha(0.94),
             edge: Rgba::hex(0xffffff).with_alpha(0.12),
             row_selected: Rgba::hex(0xffffff).with_alpha(0.08),
             border_active: lighten(accent, 0.25),

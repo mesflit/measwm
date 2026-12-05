@@ -268,6 +268,33 @@ impl Canvas {
         }
     }
 
+    /// Composites a premultiplied BGRA image at logical position (x, y).
+    pub fn image(&mut self, x: f32, y: f32, img: &super::icons::Image) {
+        let (x, y) = ((x * self.scale).round() as i32, (y * self.scale).round() as i32);
+        for iy in 0..img.h {
+            let ty = y + iy;
+            if ty < 0 || ty >= self.h {
+                continue;
+            }
+            for ix in 0..img.w {
+                let tx = x + ix;
+                if tx < 0 || tx >= self.w {
+                    continue;
+                }
+                let si = ((iy * img.w + ix) * 4) as usize;
+                let sa = img.px[si + 3] as u32;
+                if sa == 0 {
+                    continue;
+                }
+                let di = ((ty * self.w + tx) * 4) as usize;
+                for k in 0..4 {
+                    let d = self.px[di + k] as u32;
+                    self.px[di + k] = (img.px[si + k] as u32 + (d * (255 - sa) + 127) / 255).min(255) as u8;
+                }
+            }
+        }
+    }
+
     /// Composites another canvas over this one at pixel position (x, y).
     pub fn draw_canvas(&mut self, o: &Canvas, x: i32, y: i32) {
         for oy in 0..o.h {

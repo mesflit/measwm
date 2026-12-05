@@ -76,7 +76,7 @@ use crate::{
     layout::{Kind, Layout, Placement, Rect},
     menu::{ItemAction, Menu, WindowInfo},
     status::{self, Status},
-    ui::{bar::BarHit, launcher::MenuHit, text::Fonts, theme::Theme},
+    ui::{bar::BarHit, icons::Icons, launcher::MenuHit, text::Fonts, theme::Theme},
 };
 
 /// A stable number for each window, for the menu.
@@ -207,6 +207,7 @@ pub struct State {
     pub notice: Option<(String, Instant)>,
     pub theme: Theme,
     pub fonts: Fonts,
+    pub icons: Icons,
 
     pub space: Space<Window>,
     pub layout: Layout<Window, Output>,
@@ -343,6 +344,7 @@ impl State {
         set_environment(&config.environment);
         let socket_name = Self::listen(display, &loop_handle);
         let fonts = Fonts::load_system();
+        let icons = Icons::new(&config.icon_theme);
         let user = std::env::var("USER").unwrap_or_else(|_| "you".into());
 
         let mut state = State {
@@ -359,6 +361,7 @@ impl State {
             notice,
             theme,
             fonts,
+            icons,
             space: Space::default(),
             layout: Layout::default(),
             unmapped: Vec::new(),
@@ -871,7 +874,11 @@ impl State {
         // Rescan applications at most every few seconds; it is a directory walk.
         if self.apps_scanned.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
             let t0 = Instant::now();
-            self.apps = apps::scan();
+            let apps = apps::scan();
+            if apps.len() != self.apps.len() || apps.iter().zip(&self.apps).any(|(a, b)| a.id != b.id || a.icon != b.icon) {
+                self.icons.clear();
+            }
+            self.apps = apps;
             self.apps_scanned = Some(Instant::now());
             info!(count = self.apps.len(), ms = t0.elapsed().as_millis() as u64, "applications");
         }
@@ -1094,6 +1101,9 @@ impl State {
                 info!("configuration reloaded");
                 let kb_changed = c.input.keyboard != self.config.input.keyboard;
                 let env_changed = c.environment != self.config.environment;
+                if c.icon_theme != self.config.icon_theme {
+                    self.icons.set_theme(&c.icon_theme);
+                }
                 self.config = c;
                 self.config_mtime = Config::stamp(&self.config_path, &self.config.includes);
                 if env_changed {

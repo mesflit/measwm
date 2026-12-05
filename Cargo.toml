@@ -13,6 +13,7 @@ keywords = ["wayland", "compositor", "window-manager", "tiling"]
 [dependencies]
 fontdue = { version = "0.9", default-features = false, features = ["std", "simd"] }
 libc = "0.2"
+resvg = { version = "0.45", default-features = false }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "ansi"] }
 xcursor = "0.3"

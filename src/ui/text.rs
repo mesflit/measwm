@@ -15,16 +15,16 @@ pub enum Face {
     Sans,
     /// Large, thin headings (the tiles theme).
     Light,
-    /// Titles and the clock in the horizon theme.
-    Serif,
-    /// Labels, status and key hints.
+    /// Titles, the query and the clock: the same family, heavier.
+    Medium,
+    /// Calculator results and commands.
     Mono,
 }
 
 const FACES: [(Face, &[&str]); 4] = [
     (Face::Sans, &["Inter", "Noto Sans", "DejaVu Sans", "sans-serif"]),
     (Face::Light, &["Inter:light", "Noto Sans:light", "sans-serif:light"]),
-    (Face::Serif, &["Noto Serif:italic", "DejaVu Serif:italic", "serif:italic"]),
+    (Face::Medium, &["Inter:semibold", "Noto Sans:semibold", "DejaVu Sans:bold", "sans-serif:semibold"]),
     (Face::Mono, &["JetBrains Mono", "Cascadia Code", "DejaVu Sans Mono", "monospace"]),
 ];
 
@@ -170,9 +170,10 @@ fn fallback_file(face: Face) -> Option<String> {
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
         ],
-        Face::Serif => &[
-            "/usr/share/fonts/truetype/noto/NotoSerif-Italic.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
+        Face::Medium => &[
+            "/usr/share/fonts/opentype/inter/Inter-SemiBold.otf",
+            "/usr/share/fonts/truetype/noto/NotoSans-SemiBold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         ],
         Face::Mono => &[
             "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",

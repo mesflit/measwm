@@ -18,6 +18,8 @@ pub struct App {
     pub exec: Vec<String>,
     pub terminal: bool,
     pub path: Option<String>,
+    /// Icon name or absolute path, from `Icon=`.
+    pub icon: String,
 }
 
 fn data_dirs() -> Vec<PathBuf> {
@@ -160,6 +162,7 @@ pub fn parse(id: &str, text: &str, locale: &Locale) -> Option<App> {
         exec,
         terminal: get("Terminal") == "true",
         path: Some(get("Path")).filter(|p| !p.is_empty()).map(str::to_owned),
+        icon: get("Icon").trim().to_owned(),
     })
 }
 

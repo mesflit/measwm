@@ -22,11 +22,11 @@ impl Filter {
 
     pub fn label(self) -> &'static str {
         match self {
-            Filter::All => "ALL",
-            Filter::Apps => "APPS",
-            Filter::Windows => "WINDOWS",
-            Filter::Run => "RUN",
-            Filter::Calc => "= CALC",
+            Filter::All => "All",
+            Filter::Apps => "Apps",
+            Filter::Windows => "Windows",
+            Filter::Run => "Run",
+            Filter::Calc => "Calculator",
         }
     }
 }
@@ -48,6 +48,8 @@ pub struct Item {
     /// Stable per item, picks the tile colour.
     pub seed: u32,
     pub mono_title: bool,
+    /// Icon name, or empty.
+    pub icon: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +81,19 @@ impl Default for Menu {
             search_us: 0,
         }
     }
+}
+
+/// The icon of the app a window belongs to: its desktop file, else its app id.
+fn window_icon(apps: &[crate::apps::App], app_id: &str) -> String {
+    if app_id.is_empty() {
+        return String::new();
+    }
+    let short = app_id.rsplit('.').next().unwrap_or(app_id);
+    apps.iter()
+        .find(|a| a.id.eq_ignore_ascii_case(app_id))
+        .or_else(|| apps.iter().find(|a| a.id.eq_ignore_ascii_case(short) || a.exec.first().is_some_and(|e| e.rsplit('/').next() == Some(app_id))))
+        .map(|a| a.icon.clone())
+        .unwrap_or_else(|| app_id.to_owned())
 }
 
 fn seed(s: &str) -> u32 {
@@ -186,11 +201,12 @@ impl Menu {
                         2000,
                         Item {
                             title: format!("= {r}"),
-                            subtitle: format!("{q} · Enter copies the result"),
-                            hint: "COPY".into(),
+                            subtitle: format!("{q} · Enter copies it"),
+                            hint: "Copy".into(),
                             action: ItemAction::Copy(r),
                             seed: 7,
                             mono_title: true,
+                            icon: String::new(),
                         },
                     ));
                 }
@@ -224,6 +240,7 @@ impl Menu {
                         action: ItemAction::Launch(i),
                         seed: seed(&a.id),
                         mono_title: false,
+                        icon: a.icon.clone(),
                     },
                 ));
             }
@@ -237,11 +254,12 @@ impl Menu {
                     s - 20,
                     Item {
                         title: if w.title.is_empty() { w.app_id.clone() } else { w.title.clone() },
-                        subtitle: format!("Open window on workspace {} · jump to it", w.workspace + 1),
-                        hint: "WINDOW".into(),
+                        subtitle: format!("Open on workspace {}", w.workspace + 1),
+                        hint: "Window".into(),
                         action: ItemAction::Focus(w.id),
                         seed: seed(&w.app_id),
                         mono_title: false,
+                        icon: window_icon(apps, &w.app_id),
                     },
                 ));
             }
@@ -253,10 +271,11 @@ impl Menu {
                 Item {
                     title: q.to_owned(),
                     subtitle: "Run as a command".into(),
-                    hint: if filter == Filter::Run { "ENTER".into() } else { "SHIFT ENTER".into() },
+                    hint: if filter == Filter::Run { "Enter".into() } else { "Shift+Enter".into() },
                     action: ItemAction::Run(q.to_owned()),
                     seed: 3,
                     mono_title: true,
+                    icon: String::new(),
                 },
             ));
         }
@@ -266,7 +285,7 @@ impl Menu {
         self.items = scored.into_iter().take(limit).map(|(_, i)| i).collect();
         if let Some(first) = self.items.first_mut() {
             if first.hint.is_empty() {
-                first.hint = "ENTER".into();
+                first.hint = "Enter".into();
             }
         }
         self.selected = 0;
@@ -294,6 +313,7 @@ mod tests {
             exec: vec![id.into()],
             terminal: false,
             path: None,
+            icon: String::new(),
         }
     }
 
@@ -335,7 +355,7 @@ mod tests {
         assert_eq!(&t[..2], &["Files", "Firefox"]);
         assert!(t.contains(&"Firefox · docs"));
         assert_eq!(m.items.last().unwrap().action, ItemAction::Run("fi".into()));
-        assert_eq!(m.items[0].hint, "ENTER");
+        assert_eq!(m.items[0].hint, "Enter");
     }
 
     #[test]

@@ -76,6 +76,9 @@ input {
 // The desktop behind the menu is blurred: one copy when it opens.
 blur #true
 
+// Icons in the menu come from this theme; empty follows GTK's setting.
+icon-theme ""
+
 // X11 apps run through xwayland-satellite when it is installed.
 xwayland #true
 

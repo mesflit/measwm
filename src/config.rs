@@ -193,6 +193,8 @@ pub struct Config {
     pub xwayland: bool,
     /// The desktop behind the menu is blurred.
     pub blur: bool,
+    /// Icon theme for the menu; empty follows GTK's.
+    pub icon_theme: String,
     pub spawn_at_startup: Vec<Vec<String>>,
     pub environment: Vec<(String, String)>,
     pub binds: Vec<Bind>,
@@ -250,6 +252,7 @@ impl Config {
             outputs: Vec::new(),
             xwayland: true,
             blur: true,
+            icon_theme: String::new(),
             spawn_at_startup: Vec::new(),
             environment: Vec::new(),
             binds: Vec::new(),
@@ -454,6 +457,7 @@ impl Config {
             }
             "xwayland" => self.xwayland = bool_arg(n)?,
             "blur" => self.blur = bool_arg(n)?,
+            "icon-theme" => self.icon_theme = str_arg(n)?.to_owned(),
             "spawn-at-startup" => {
                 let cmd = strings(n)?;
                 if cmd.is_empty() {

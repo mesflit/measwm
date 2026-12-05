@@ -8,12 +8,13 @@ use crate::{
     apps::{App, Counts},
     config::{Rgba, ThemeName},
     menu::{Menu, WindowInfo},
-    ui::{bar, canvas::Canvas, launcher, sky, text::Fonts, theme::Theme},
+    ui::{bar, canvas::Canvas, launcher, sky, icons::Icons, text::Fonts, theme::Theme},
 };
 
 pub fn run(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let fonts = Fonts::load_system();
+    let icons = Icons::new("");
     let apps = sample_apps();
     let windows = vec![WindowInfo { id: 1, title: "Firefox · docs".into(), app_id: "firefox".into(), workspace: 1 }];
     for name in [ThemeName::Horizon, ThemeName::Tiles] {
@@ -46,10 +47,10 @@ pub fn run(dir: &Path) -> std::io::Result<()> {
             let model = bar::BarModel {
                 workspaces: vec![(false, 1), (true, 3), (false, 1), (false, 0), (false, 0)],
                 title: "vulkan.rs".into(),
-                subtitle: "STRIP · 3 WINDOWS".into(),
-                status: vec!["CPU 3%".into(), "BAT 82".into()],
+                subtitle: "Helix · 3 windows".into(),
+                status: vec!["CPU 3%".into(), "Battery 82%".into()],
                 clock: "14:32".into(),
-                date: "FRI 04 DEC".into(),
+                date: "Fri 4 Dec".into(),
                 launcher_open: menu.open,
                 notice: None,
                 max_width: (w - 40.0) as i32,
@@ -83,15 +84,15 @@ pub fn run(dir: &Path) -> std::io::Result<()> {
                     menu: &menu,
                     clock: "14:32",
                     date: "Friday 4 December",
-                    status: &["CPU 3%".into(), "BAT 82".into()],
+                    status: &["CPU 3%".into(), "Battery 82%".into()],
                     cpu_history: &[18, 32, 12, 54, 22, 9, 40, 14, 6, 11],
                     user: "mesale",
                     workspace: 1,
                     windows: 3,
                 };
-                let _warm = launcher::draw(&lm, &theme, &fonts, scale, w, h, by);
+                let _warm = launcher::draw(&lm, &theme, &fonts, &icons, scale, w, h, by);
                 let t0 = std::time::Instant::now();
-                let l = launcher::draw(&lm, &theme, &fonts, scale, w, h, by);
+                let l = launcher::draw(&lm, &theme, &fonts, &icons, scale, w, h, by);
                 menu_ms = t0.elapsed().as_secs_f64() * 1000.0;
                 screen.draw_canvas(&l.canvas, l.x as i32, l.y as i32);
             }
@@ -114,6 +115,7 @@ fn sample_apps() -> Vec<App> {
         exec: vec![id.into()],
         terminal: false,
         path: None,
+        icon: id.into(),
     };
     let mut v = vec![
         a("firefox", "Firefox", "Web Browser"),
