@@ -60,6 +60,12 @@
         patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 --remove-rpath $out/usr/bin/measwm
         install -Dm644 ${./resources/measwm.desktop} $out/usr/share/wayland-sessions/measwm.desktop
         install -Dm644 ${./resources/measwm-portals.conf} $out/usr/share/xdg-desktop-portal/measwm-portals.conf
+        # xwayland-satellite is not in Debian: it comes along, made for Debian's
+        # libraries; Xwayland itself is Debian's (the xwayland package).
+        install -Dm755 ${pkgs.xwayland-satellite}/bin/.xwayland-satellite-wrapped $out/usr/lib/measwm/xwayland-satellite
+        patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 --remove-rpath $out/usr/lib/measwm/xwayland-satellite
+        install -Dm644 ${pkgs.xwayland-satellite.src}/LICENSE $out/usr/share/doc/measwm/xwayland-satellite.copyright
+        install -Dm755 ${./resources/measwm-tray} $out/usr/lib/measwm/measwm-tray
         install -Dm644 ${./resources/default-config.kdl} $out/usr/share/doc/measwm/config.kdl
         install -Dm644 ${./README.md} $out/usr/share/doc/measwm/README.md
         install -Dm644 ${./LICENSE} $out/usr/share/doc/measwm/copyright

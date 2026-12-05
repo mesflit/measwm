@@ -2,6 +2,7 @@
 
 use super::{
     canvas::Canvas,
+    icons::Icons,
     text::{Face, Fonts},
     theme::Theme,
 };
@@ -19,12 +20,41 @@ pub struct BarModel {
     pub launcher_open: bool,
     pub notice: Option<String>,
     pub max_width: i32,
+    /// The tray's icons: names or paths.
+    pub tray: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BarHit {
     Launcher,
     Workspace(usize),
+    Tray(usize),
+}
+
+/// Width each tray icon takes.
+const TRAY_SLOT: f32 = 28.0;
+const TRAY_ICON: f32 = 18.0;
+
+/// Draws the tray's icons from `x`; returns the width used.
+fn tray(c: &mut Canvas, t: &Theme, f: &Fonts, icons: &Icons, m: &BarModel, x: f32, hits: &mut Vec<(f32, f32, BarHit)>) -> f32 {
+    let cy = t.bar_height / 2.0;
+    for (i, name) in m.tray.iter().enumerate() {
+        let sx = x + i as f32 * TRAY_SLOT;
+        let ix = sx + (TRAY_SLOT - TRAY_ICON) / 2.0;
+        let px = (TRAY_ICON * c.scale).round() as u32;
+        match icons.get(name, px) {
+            Some(img) => c.image(ix, cy - TRAY_ICON / 2.0, &img),
+            None => {
+                // Something rather than nothing: a dot with the name's initial.
+                c.fill_circle(sx + TRAY_SLOT / 2.0, cy, TRAY_ICON / 2.0, t.soft.with_alpha(0.25));
+                let l: String = name.rsplit('/').next().unwrap_or("").chars().take(1).flat_map(char::to_uppercase).collect();
+                let lw = f.measure(Face::Medium, 10.0, 0.0, &l);
+                f.draw(c, Face::Medium, 10.0, 0.0, sx + (TRAY_SLOT - lw) / 2.0, cy + f.cap_height(Face::Medium, 10.0) / 2.0, &l, t.fg);
+            }
+        }
+        hits.push((sx, sx + TRAY_SLOT, BarHit::Tray(i)));
+    }
+    m.tray.len() as f32 * TRAY_SLOT
 }
 
 pub struct BarImage {
@@ -41,11 +71,11 @@ pub fn visible_workspaces(busy: &[usize], active: usize, min: usize) -> usize {
     min.max(last_busy).max(active + 1).min(busy.len())
 }
 
-pub fn draw(m: &BarModel, theme: &Theme, fonts: &Fonts, scale: f32) -> BarImage {
-    if theme.horizon() { horizon(m, theme, fonts, scale) } else { tiles(m, theme, fonts, scale) }
+pub fn draw(m: &BarModel, theme: &Theme, fonts: &Fonts, icons: &Icons, scale: f32) -> BarImage {
+    if theme.horizon() { horizon(m, theme, fonts, icons, scale) } else { tiles(m, theme, fonts, icons, scale) }
 }
 
-fn horizon(m: &BarModel, t: &Theme, f: &Fonts, scale: f32) -> BarImage {
+fn horizon(m: &BarModel, t: &Theme, f: &Fonts, icons: &Icons, scale: f32) -> BarImage {
     let h = t.bar_height;
     let cy = h / 2.0;
     let pad = 6.0;
@@ -65,7 +95,8 @@ fn horizon(m: &BarModel, t: &Theme, f: &Fonts, scale: f32) -> BarImage {
     let status_w: f32 = m.status.iter().map(|s| f.measure(Face::Sans, 12.5, 0.0, s) + 16.0).sum::<f32>();
     let clock_w = f.measure(Face::Medium, 15.0, 0.0, &m.clock).max(f.measure(Face::Sans, 11.5, 0.0, &m.date));
 
-    let mut w = pad + 36.0 + 16.0 + ws_w + 16.0 + 1.0 + 16.0 + title_w + 16.0 + 1.0 + 16.0 + status_w + clock_w + 20.0;
+    let tray_w = if m.tray.is_empty() { 0.0 } else { m.tray.len() as f32 * TRAY_SLOT + 8.0 };
+    let mut w = pad + 36.0 + 16.0 + ws_w + 16.0 + 1.0 + 16.0 + title_w + 16.0 + 1.0 + 16.0 + status_w + tray_w + clock_w + 20.0;
     w = w.min(m.max_width as f32).max(200.0);
 
     let mut c = Canvas::new(w, h, scale);
@@ -115,6 +146,9 @@ fn horizon(m: &BarModel, t: &Theme, f: &Fonts, scale: f32) -> BarImage {
         x += f.draw(&mut c, Face::Sans, 12.5, 0.0, x, base, s, t.soft) + 16.0;
     }
     let right = w - 20.0;
+    if !m.tray.is_empty() {
+        tray(&mut c, t, f, icons, m, right - clock_w - 8.0 - m.tray.len() as f32 * TRAY_SLOT, &mut hits);
+    }
     let cw = f.measure(Face::Medium, 15.0, 0.0, &m.clock);
     f.draw(&mut c, Face::Medium, 15.0, 0.0, right - cw, 23.0, &m.clock, t.fg);
     let dw = f.measure(Face::Sans, 11.5, 0.0, &m.date);
@@ -128,13 +162,14 @@ fn horizon(m: &BarModel, t: &Theme, f: &Fonts, scale: f32) -> BarImage {
     }
 }
 
-fn tiles(m: &BarModel, t: &Theme, f: &Fonts, scale: f32) -> BarImage {
+fn tiles(m: &BarModel, t: &Theme, f: &Fonts, icons: &Icons, scale: f32) -> BarImage {
     let h = t.bar_height;
     let cy = h / 2.0;
     let n = m.workspaces.len().max(1);
     let status_w: f32 = m.status.iter().map(|s| f.measure(Face::Sans, 12.5, 0.0, s) + 18.0).sum::<f32>();
     let clock_w = f.measure(Face::Medium, 16.0, 0.0, &m.clock) + 36.0;
-    let fixed = 56.0 + 40.0 * n as f32 + 36.0 + status_w + 16.0 + clock_w;
+    let tray_w = m.tray.len() as f32 * TRAY_SLOT;
+    let fixed = 56.0 + 40.0 * n as f32 + 36.0 + status_w + tray_w + 16.0 + clock_w;
     let w = (fixed + 380.0).max(880.0).min(m.max_width as f32).max(fixed.min(m.max_width as f32));
 
     let mut c = Canvas::new(w, h, scale);
@@ -170,7 +205,7 @@ fn tiles(m: &BarModel, t: &Theme, f: &Fonts, scale: f32) -> BarImage {
     }
 
     x += 18.0;
-    let title_max = w - x - status_w - clock_w - 24.0;
+    let title_max = w - x - status_w - tray_w - clock_w - 24.0;
     let (title, color) = match &m.notice {
         Some(n) => (n.clone(), t.peach),
         None => (m.title.clone(), t.fg),
@@ -182,7 +217,10 @@ fn tiles(m: &BarModel, t: &Theme, f: &Fonts, scale: f32) -> BarImage {
     c.fill_rect(clock_x, 0.0, clock_w, h, Rgba::hex(0x1d1580));
     f.draw(&mut c, Face::Medium, 16.0, 0.0, clock_x + 18.0, cy + f.cap_height(Face::Medium, 16.0) / 2.0, &m.clock, t.fg);
 
-    let mut sx = clock_x - status_w;
+    if !m.tray.is_empty() {
+        tray(&mut c, t, f, icons, m, clock_x - tray_w - 4.0, &mut hits);
+    }
+    let mut sx = clock_x - tray_w - status_w - 4.0;
     for s in &m.status {
         sx += f.draw(&mut c, Face::Sans, 12.5, 0.0, sx, base(12.5), s, t.soft) + 18.0;
     }
@@ -219,7 +257,7 @@ mod tests {
         };
         for name in [ThemeName::Horizon, ThemeName::Tiles] {
             let t = Theme::new(name, Rgba::hex(0x3b2cff));
-            let img = draw(&m, &t, &fonts, 2.0);
+            let img = draw(&m, &t, &fonts, &Icons::new("none"), 2.0);
             assert_eq!(img.canvas.h, 96);
             assert_eq!(img.hits[0].2, BarHit::Launcher);
             assert_eq!(img.hits.len(), 4);

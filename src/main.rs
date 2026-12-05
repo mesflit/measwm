@@ -7,6 +7,7 @@ mod config;
 mod cursor;
 mod handlers;
 mod input;
+mod json;
 mod kdl;
 mod layout;
 mod lock;
@@ -17,6 +18,7 @@ mod screencopy;
 mod snapshot;
 mod state;
 mod status;
+mod tray;
 mod ui;
 
 use std::process::ExitCode;
@@ -146,6 +148,7 @@ fn run() -> Result<(), String> {
 
     state.export_environment();
     state.start_xwayland();
+    state.start_tray();
     state.session_startup(state.backend.is_session());
     info!(socket = ?state.socket_name, "measwm is running");
 

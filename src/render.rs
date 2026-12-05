@@ -39,7 +39,7 @@ use crate::{
     layout::Kind as PlaceKind,
     state::{output_state, title_and_app_id, State, UiLayer},
     status,
-    ui::{bar, canvas::Canvas, launcher, osd, sky},
+    ui::{bar, canvas::Canvas, launcher, osd, sky, traymenu},
 };
 
 smithay::backend::renderer::element::render_elements! {
@@ -115,7 +115,7 @@ impl State {
         let bar_y;
         if self.config.bar.enabled {
             if st.bar_model.as_ref() != Some(&model) {
-                let img = bar::draw(&model, t, &self.fonts, s);
+                let img = bar::draw(&model, t, &self.fonts, &self.icons, s);
                 let x = ((ow - img.width) / 2.0).round() as f64;
                 let y = (oh - t.bar_margin - img.height).round() as f64;
                 let rect = (x, y, img.width as f64, img.height as f64);
@@ -142,6 +142,33 @@ impl State {
         } else {
             st.bar = None;
             bar_y = oh;
+        }
+
+        // A tray icon's menu, above the bar.
+        match self.tray_menu.as_ref().filter(|m| &m.output == o) {
+            Some(m) => {
+                if st.tray_menu.is_none() || st.tray_menu_gen != self.ui_gen {
+                    let img = traymenu::draw(&m.entries, m.hover, t, &self.fonts, s);
+                    let x = (m.x - img.w / 2.0).clamp(8.0, (ow - img.w - 8.0).max(8.0)).round();
+                    let top = if self.config.bar.enabled { bar_y - 10.0 } else { oh - 16.0 };
+                    let y = (top - img.h).max(8.0).round();
+                    let rect = (x as f64, y as f64, img.w as f64, img.h as f64);
+                    match &mut st.tray_menu {
+                        Some(l) => l.update(&img.canvas, rect),
+                        None => st.tray_menu = Some(UiLayer::new(&img.canvas, rect, false)),
+                    }
+                    st.tray_menu_rows = img
+                        .rows
+                        .iter()
+                        .map(|&(y0, y1, i)| (launcher::HitRect { x, y: y + y0, w: img.w, h: y1 - y0 }, i))
+                        .collect();
+                    st.tray_menu_gen = self.ui_gen;
+                }
+            }
+            None => {
+                st.tray_menu = None;
+                st.tray_menu_rows.clear();
+            }
         }
 
         // The level of volume or brightness, above the bar.
@@ -224,6 +251,7 @@ impl State {
             launcher_open: self.menu.open && self.layout.active_output() == Some(o),
             notice: self.notice.as_ref().map(|(n, _)| n.clone()),
             max_width: (ow - 40.0) as i32,
+            tray: self.tray_items.iter().map(|i| i.icon.clone()).collect(),
         }
     }
 }
@@ -308,6 +336,9 @@ where
     };
 
     layer(&mut out, renderer, Layer::Overlay);
+    if let Some(l) = &st.tray_menu {
+        out.extend(ui_element(renderer, l, scale));
+    }
     if let Some((l, _)) = &st.osd {
         out.extend(ui_element(renderer, l, scale));
     }

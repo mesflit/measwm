@@ -54,9 +54,10 @@ pub fn run(dir: &Path) -> std::io::Result<()> {
                 launcher_open: menu.open,
                 notice: None,
                 max_width: (w - 40.0) as i32,
+                tray: vec!["nm-applet".into(), "steam".into(), "discord".into()],
             };
             let t0 = std::time::Instant::now();
-            let b = bar::draw(&model, &theme, &fonts, scale);
+            let b = bar::draw(&model, &theme, &fonts, &icons, scale);
             let bar_ms = t0.elapsed().as_secs_f64() * 1000.0;
             let bx = ((w - b.width) / 2.0).round();
             let by = h - theme.bar_margin - b.height;

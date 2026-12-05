@@ -74,8 +74,17 @@ can use the actions `volume-up 5`, `volume-down 5`, `volume-mute`,
 In a session, measwm also passes its environment (`WAYLAND_DISPLAY`,
 `DISPLAY`, ...) to D-Bus and systemd, so portals and Steam find it, starts a
 polkit agent and, when installed, mako for notifications in the theme's
-colours. `measwm-portals.conf` sends screen sharing and screenshots to
+colours, and the tray helper (below). `measwm-portals.conf` sends screen sharing and screenshots to
 xdg-desktop-portal-wlr and the rest to the GTK portal.
+
+## Tray
+
+Apps' status icons (StatusNotifierItem: Steam, Discord, Telegram, nm-applet
+with `--indicator`, ...) sit in the bar before the clock. Left click opens the
+app, middle click its second action, right click its menu, drawn by measwm.
+The D-Bus side is `measwm-tray`, a small Python helper (python3-gi) that
+measwm starts from `/usr/lib/measwm/measwm-tray` (or `$MEASWM_TRAY`) and
+talks to in JSON lines; without it there is no tray and nothing else changes.
 
 ## Configuration
 
@@ -194,7 +203,6 @@ icon theme (`icon-theme`, else GTK's, then hicolor), PNG or SVG.
   crashes leaves the session locked, and a new one may take over.
 - No wallpaper of its own: the sky, or a client on the background layer
   such as swaybg.
-- No tray for status icons.
 - Screen copies are into shared memory only (no dmabuf copies), and there is
   no wlr-output-management: displays are set in the configuration.
 

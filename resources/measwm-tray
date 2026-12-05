@@ -1,0 +1,311 @@
+#!/usr/bin/python3
+"""measwm's tray: the StatusNotifierWatcher and host apps put their icons in.
+
+measwm starts this and talks to it over stdin/stdout, one JSON object per line.
+Out: {"items": [{"key", "icon", "title", "menu"}]} whenever the icons change,
+     {"menu": {"key", "entries": [{"id", "label", "enabled", "separator", "check", "depth"}]}}
+In:  activate KEY X Y | secondary KEY X Y | scroll KEY DELTA | menu KEY | click KEY ID
+Needs python3-gi (Gio); without a session bus it lists nothing.
+"""
+import hashlib
+import json
+import os
+import shutil
+import struct
+import sys
+import time
+import warnings
+import zlib
+
+from gi.repository import Gio, GLib
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+
+WATCHER_XML = """
+<node>
+  <interface name="{name}">
+    <method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
+    <method name="RegisterStatusNotifierHost"><arg type="s" direction="in"/></method>
+    <property name="RegisteredStatusNotifierItems" type="as" access="read"/>
+    <property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
+    <property name="ProtocolVersion" type="i" access="read"/>
+    <signal name="StatusNotifierItemRegistered"><arg type="s"/></signal>
+    <signal name="StatusNotifierItemUnregistered"><arg type="s"/></signal>
+    <signal name="StatusNotifierHostRegistered"/>
+  </interface>
+</node>"""
+NAMES = ("org.kde.StatusNotifierWatcher", "org.freedesktop.StatusNotifierWatcher")
+ITEM = "org.kde.StatusNotifierItem"
+MENU = "com.canonical.dbusmenu"
+CACHE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "measwm", "tray")
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def png(width, height, rgba):
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+    rows = b"".join(b"\0" + rgba[y * width * 4:(y + 1) * width * 4] for y in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def pixmap_file(pixmaps):
+    """The largest picture up to 64 pixels (else the smallest), as a PNG file."""
+    good = [p for p in pixmaps or [] if p[0] > 0 and p[1] > 0 and len(p[2]) >= p[0] * p[1] * 4]
+    if not good:
+        return ""
+    small = [p for p in good if p[0] <= 64]
+    w, h, data = max(small, key=lambda p: p[0]) if small else min(good, key=lambda p: p[0])
+    argb = bytes(data[:w * h * 4])
+    rgba = bytearray(len(argb))
+    rgba[0::4], rgba[1::4], rgba[2::4], rgba[3::4] = argb[1::4], argb[2::4], argb[3::4], argb[0::4]
+    name = hashlib.sha1(argb).hexdigest()[:16] + ".png"
+    path = os.path.join(CACHE, name)
+    if not os.path.exists(path):
+        os.makedirs(CACHE, exist_ok=True)
+        with open(path + ".new", "wb") as file:
+            file.write(png(w, h, bytes(rgba)))
+        os.replace(path + ".new", path)
+    return path
+
+
+def themed(name, theme_path):
+    """An icon from the item's own directory, else its name for measwm's theme."""
+    if not name or name.startswith("/"):
+        return name or ""
+    if theme_path and os.path.isdir(theme_path):
+        for root, _dirs, files in os.walk(theme_path):
+            for ext in (".svg", ".png"):
+                if name + ext in files:
+                    return os.path.join(root, name + ext)
+    return name
+
+
+class Tray:
+    def __init__(self, bus):
+        self.bus = bus
+        self.items = {}      # key -> {"bus", "path", props...}
+        self.order = []
+        self.subs = {}
+        self.pending = None
+        self.objects = []
+        info = None
+        for name in NAMES:
+            info = Gio.DBusNodeInfo.new_for_xml(WATCHER_XML.format(name=name)).interfaces[0]
+            self.objects.append(bus.register_object("/StatusNotifierWatcher", info, self.call, self.prop, None))
+            Gio.bus_own_name_on_connection(bus, name, Gio.BusNameOwnerFlags.REPLACE, None, None)
+        bus.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                             "/org/freedesktop/DBus", None, Gio.DBusSignalFlags.NONE, self.owner_changed)
+        emit({"items": []})
+
+    # The watcher ------------------------------------------------------------------------
+
+    def call(self, conn, sender, path, iface, method, params, invocation):
+        if method == "RegisterStatusNotifierItem":
+            service = params.unpack()[0]
+            if service.startswith("/"):
+                bus, obj = sender, service
+            else:
+                bus, obj = service, "/StatusNotifierItem"
+            invocation.return_value(None)
+            self.add(bus, obj, sender)
+            for name in NAMES:
+                conn.emit_signal(None, "/StatusNotifierWatcher", name, "StatusNotifierItemRegistered",
+                                 GLib.Variant("(s)", (bus + obj,)))
+        elif method == "RegisterStatusNotifierHost":
+            invocation.return_value(None)
+        else:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+
+    def prop(self, conn, sender, path, iface, name):
+        if name == "RegisteredStatusNotifierItems":
+            return GLib.Variant("as", [k for k in self.order])
+        if name == "IsStatusNotifierHostRegistered":
+            return GLib.Variant("b", True)
+        if name == "ProtocolVersion":
+            return GLib.Variant("i", 0)
+        return None
+
+    def owner_changed(self, conn, sender, path, iface, signal, params):
+        name, _old, new = params.unpack()
+        if new:
+            return
+        for key in [k for k, v in self.items.items() if name in (v["bus"], v["owner"])]:
+            self.remove(key)
+
+    # Items -------------------------------------------------------------------------------
+
+    def add(self, bus, path, owner):
+        key = bus + path
+        if key in self.items:
+            return
+        self.items[key] = {"bus": bus, "path": path, "owner": owner}
+        self.order.append(key)
+        self.subs[key] = self.bus.signal_subscribe(bus, ITEM, None, path, None, Gio.DBusSignalFlags.NONE,
+                                                   lambda *_a, key=key: self.refresh(key))
+        self.refresh(key)
+
+    def remove(self, key):
+        self.items.pop(key, None)
+        if key in self.order:
+            self.order.remove(key)
+        sub = self.subs.pop(key, None)
+        if sub is not None:
+            self.bus.signal_unsubscribe(sub)
+        for name in NAMES:
+            self.bus.emit_signal(None, "/StatusNotifierWatcher", name, "StatusNotifierItemUnregistered",
+                                 GLib.Variant("(s)", (key,)))
+        self.publish()
+
+    def refresh(self, key):
+        item = self.items.get(key)
+        if not item:
+            return
+
+        def done(conn, result):
+            try:
+                props = conn.call_finish(result).unpack()[0]
+            except GLib.Error:
+                self.remove(key)
+                return
+            if key in self.items:
+                self.items[key].update(props)
+                self.publish()
+
+        self.bus.call(item["bus"], item["path"], "org.freedesktop.DBus.Properties", "GetAll",
+                      GLib.Variant("(s)", (ITEM,)), GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, 3000,
+                      None, done)
+
+    def publish(self):
+        out = []
+        for key in self.order:
+            p = self.items[key]
+            status = p.get("Status", "Active")
+            if status == "Passive":
+                continue
+            attention = status == "NeedsAttention"
+            name = (attention and p.get("AttentionIconName")) or p.get("IconName") or ""
+            icon = themed(name, p.get("IconThemePath", ""))
+            if not icon or (not icon.startswith("/") and p.get("IconPixmap")):
+                icon = pixmap_file((attention and p.get("AttentionIconPixmap")) or p.get("IconPixmap")) or icon
+            tooltip = p.get("ToolTip")
+            title = p.get("Title") or (tooltip[2] if isinstance(tooltip, tuple) and len(tooltip) > 2 else "") or p.get("Id", "")
+            out.append({"key": key, "icon": icon, "title": title, "menu": bool(p.get("Menu"))})
+        emit({"items": out})
+
+    # Commands from measwm -----------------------------------------------------------------
+
+    def command(self, line):
+        parts = line.split()
+        if len(parts) < 2 or parts[1] not in self.items:
+            return
+        verb, key, args = parts[0], parts[1], parts[2:]
+        item = self.items[key]
+
+        def item_call(method, sig, values, fallback=None):
+            def done(conn, result):
+                try:
+                    conn.call_finish(result)
+                except GLib.Error:
+                    if fallback:
+                        fallback()
+            self.bus.call(item["bus"], item["path"], ITEM, method, GLib.Variant(sig, values), None,
+                          Gio.DBusCallFlags.NONE, 3000, None, done)
+
+        if verb in ("activate", "secondary") and len(args) == 2:
+            x, y = int(float(args[0])), int(float(args[1]))
+            if verb == "activate" and item.get("ItemIsMenu") and item.get("Menu"):
+                self.menu(key)
+            else:
+                item_call("Activate" if verb == "activate" else "SecondaryActivate", "(ii)", (x, y),
+                          (lambda: self.menu(key)) if verb == "activate" else None)
+        elif verb == "scroll" and args:
+            item_call("Scroll", "(is)", (int(args[0]), "vertical"))
+        elif verb == "menu":
+            self.menu(key)
+        elif verb == "click" and args:
+            path = item.get("Menu")
+            if path:
+                self.bus.call(item["bus"], path, MENU, "Event",
+                              GLib.Variant("(isvu)", (int(args[0]), "clicked", GLib.Variant("i", 0), int(time.time()))),
+                              None, Gio.DBusCallFlags.NONE, 3000, None, None)
+
+    def menu(self, key):
+        item = self.items.get(key)
+        path = item and item.get("Menu")
+        if not path:
+            emit({"menu": {"key": key, "entries": []}})
+            return
+        bus = item["bus"]
+        try:
+            self.bus.call_sync(bus, path, MENU, "AboutToShow", GLib.Variant("(i)", (0,)), None,
+                               Gio.DBusCallFlags.NONE, 500, None)
+        except GLib.Error:
+            pass
+
+        def done(conn, result):
+            try:
+                _rev, layout = conn.call_finish(result).unpack()
+            except GLib.Error:
+                emit({"menu": {"key": key, "entries": []}})
+                return
+            entries = []
+
+            def walk(node, depth):
+                for child in node[2]:
+                    cid, props, _kids = child
+                    if not props.get("visible", True):
+                        continue
+                    sep = props.get("type") == "separator"
+                    toggle = props.get("toggle-type", "")
+                    entries.append({
+                        "id": cid,
+                        "label": props.get("label", "").replace("__", "\0").replace("_", "").replace("\0", "_"),
+                        "enabled": bool(props.get("enabled", True)),
+                        "separator": sep,
+                        "check": (props.get("toggle-state", 0) == 1) if toggle in ("checkmark", "radio") else None,
+                        "depth": depth,
+                    })
+                    if props.get("children-display") == "submenu" and depth < 2:
+                        walk(child, depth + 1)
+
+            walk(layout, 0)
+            emit({"menu": {"key": key, "entries": entries}})
+
+        self.bus.call(bus, path, MENU, "GetLayout", GLib.Variant("(iias)", (0, -1, [])), None,
+                      Gio.DBusCallFlags.NONE, 3000, None, done)
+
+
+def main():
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    except GLib.Error as error:
+        print(f"measwm-tray: {error.message}", file=sys.stderr)
+        return
+    shutil.rmtree(CACHE, ignore_errors=True)   # pictures of the last session
+    tray = Tray(bus)
+    loop = GLib.MainLoop()
+
+    def readable(channel, condition):
+        if condition & (GLib.IO_HUP | GLib.IO_ERR):
+            loop.quit()
+            return False
+        line = sys.stdin.readline()
+        if not line:
+            loop.quit()   # measwm is gone
+            return False
+        tray.command(line.strip())
+        return True
+
+    GLib.io_add_watch(GLib.IOChannel.unix_new(sys.stdin.fileno()), GLib.PRIORITY_DEFAULT,
+                      GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, readable)
+    loop.run()
+
+
+if __name__ == "__main__":
+    main()

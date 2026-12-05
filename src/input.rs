@@ -21,10 +21,12 @@ use smithay::{
 use crate::{
     config::{Action, Mods},
     state::{output_state, State},
-    ui::launcher::MenuHit,
+    ui::{bar::BarHit, launcher::MenuHit},
 };
 
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
+const BTN_MIDDLE: u32 = 0x112;
 
 /// What a key press turned into.
 enum KeyAction {
@@ -105,6 +107,12 @@ impl State {
                 st.suppressed_keys.push(code.raw());
                 return FilterResult::Intercept(Some(KeyAction::Vt((raw.raw() - keysyms::KEY_XF86Switch_VT_1 + 1) as i32)));
             }
+            if st.tray_menu.is_some() && raw.raw() == keysyms::KEY_Escape {
+                st.suppressed_keys.push(code.raw());
+                st.close_tray_menu();
+                return FilterResult::Intercept(None);
+            }
+
             let held = Mods {
                 logo: mods.logo,
                 shift: mods.shift,
@@ -316,6 +324,7 @@ impl State {
     }
 
     fn pointer_moved(&mut self, to: Point<f64, Logical>, serial: smithay::utils::Serial, time: u32) {
+        self.tray_menu_hover(to);
         // Dragging a floating window.
         if let Some((w, start, loc)) = self.grab_float.clone() {
             let d = to - start;
@@ -403,6 +412,28 @@ impl State {
             return;
         }
 
+        // An open tray menu takes the click, or closes.
+        if state == ButtonState::Pressed && self.tray_menu.is_some() {
+            if let Some(entry) = self.tray_menu_hit(pos) {
+                if let Some(i) = entry {
+                    self.tray_menu_pick(i);
+                }
+                return;
+            }
+            self.close_tray_menu();
+        }
+
+        // Right and middle clicks on tray icons.
+        if state == ButtonState::Pressed && (button == BTN_RIGHT || button == BTN_MIDDLE) && !self.lock.is_locked() {
+            if let Some(o) = self.output_at(pos) {
+                let rel = pos - self.output_geometry(&o).unwrap_or_default().loc.to_f64();
+                if self.over_bar(&o, rel) {
+                    self.bar_click_at(&o, rel, if button == BTN_RIGHT { 3 } else { 2 });
+                    return;
+                }
+            }
+        }
+
         if state == ButtonState::Pressed && button == BTN_LEFT && !self.lock.is_locked() {
             if let Some(o) = self.output_at(pos) {
                 let rel = pos - self.output_geometry(&o).unwrap_or_default().loc.to_f64();
@@ -419,7 +450,7 @@ impl State {
                             self.menu.filter = f;
                             self.refresh_menu();
                         }
-                        None if self.over_bar(&o, rel) => self.bar_click_at(&o, rel),
+                        None if self.over_bar(&o, rel) => self.bar_click_at(&o, rel, 1),
                         None => self.close_menu(),
                     }
                     return;
@@ -427,7 +458,7 @@ impl State {
                 let top_layer = layer_map_for_output(&o).layer_under(Layer::Top, rel).is_some()
                     || layer_map_for_output(&o).layer_under(Layer::Overlay, rel).is_some();
                 if !top_layer && self.over_bar(&o, rel) {
-                    self.bar_click_at(&o, rel);
+                    self.bar_click_at(&o, rel, 1);
                     return;
                 }
             }
@@ -471,16 +502,50 @@ impl State {
         pointer.frame(self);
     }
 
-    fn bar_click_at(&mut self, o: &smithay::output::Output, rel: Point<f64, Logical>) {
+    fn bar_click_at(&mut self, o: &smithay::output::Output, rel: Point<f64, Logical>, button: u8) {
         let hit = {
             let st = output_state(o);
             let Some(b) = &st.bar else { return };
             let x = (rel.x - b.rect.0) as f32;
-            st.bar_hits.iter().find(|(a, z, _)| x >= *a && x < *z).map(|(_, _, h)| *h)
+            st.bar_hits
+                .iter()
+                .find(|(a, z, _)| x >= *a && x < *z)
+                .map(|(a, z, h)| (*h, b.rect.0 as f32 + (a + z) / 2.0))
         };
         self.layout.focus_output(o);
-        if let Some(h) = hit {
-            self.bar_click(h);
+        match hit {
+            Some((BarHit::Tray(i), centre)) => self.tray_click(i, button, o, centre),
+            Some((h, _)) if button == 1 => self.bar_click(h),
+            _ => {}
+        }
+    }
+
+    /// Over the open tray menu: Some(row under the pointer, if any).
+    fn tray_menu_hit(&self, pos: Point<f64, Logical>) -> Option<Option<usize>> {
+        let m = self.tray_menu.as_ref()?;
+        let og = self.output_geometry(&m.output)?;
+        let rel = pos - og.loc.to_f64();
+        let st = output_state(&m.output);
+        let l = st.tray_menu.as_ref()?;
+        let (x, y, w, h) = l.rect;
+        if !(rel.x >= x && rel.y >= y && rel.x < x + w && rel.y < y + h) {
+            return None;
+        }
+        Some(st.tray_menu_rows.iter().find(|(r, _)| r.contains(rel.x, rel.y)).map(|(_, i)| *i))
+    }
+
+    fn tray_menu_hover(&mut self, pos: Point<f64, Logical>) {
+        if self.tray_menu.is_none() {
+            return;
+        }
+        let hover = self.tray_menu_hit(pos).flatten();
+        if let Some(m) = &mut self.tray_menu {
+            if m.hover != hover {
+                m.hover = hover;
+                self.ui_gen += 1;
+                let o = m.output.clone();
+                self.queue_redraw(&o);
+            }
         }
     }
 

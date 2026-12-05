@@ -85,6 +85,19 @@ pub struct WindowId(pub u64);
 
 static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
 
+/// An open tray menu.
+pub struct TrayMenu {
+    pub key: String,
+    pub entries: Vec<crate::tray::MenuEntry>,
+    pub output: Output,
+    /// The centre of the icon it belongs to, from the output's left edge.
+    pub x: f32,
+    pub hover: Option<usize>,
+}
+
+/// Where the Debian package keeps its own xwayland-satellite.
+const BUNDLED_SATELLITE: &str = "/usr/lib/measwm/xwayland-satellite";
+
 /// How long the volume or brightness level stays on screen.
 const OSD_TIME: Duration = Duration::from_millis(1400);
 
@@ -173,6 +186,10 @@ pub struct OutputState {
     pub sky: Option<(UiLayer, (i32, i32), ThemeName, u32)>,
     pub borders: [SolidColorBuffer; 4],
     pub dim: SolidColorBuffer,
+    /// The open tray menu, its rows and the generation it was drawn for.
+    pub tray_menu: Option<UiLayer>,
+    pub tray_menu_rows: Vec<(crate::ui::launcher::HitRect, usize)>,
+    pub tray_menu_gen: u64,
     /// The volume or brightness level, and what it was drawn for.
     pub osd: Option<(UiLayer, crate::media::Osd)>,
     /// The blurred desktop behind the open menu.
@@ -282,6 +299,11 @@ pub struct State {
     pub media: crate::media::Worker,
     /// The level last changed, shown above the bar for a moment.
     pub osd: Option<(crate::media::Osd, Instant)>,
+    pub tray: crate::tray::Tray,
+    pub tray_items: Vec<crate::tray::TrayItem>,
+    pub tray_menu: Option<TrayMenu>,
+    /// A menu asked of the helper: the item, and where to show it.
+    tray_pending: Option<(String, Output, f32)>,
     pub grab_float: Option<(Window, Point<f64, Logical>, Point<i32, Logical>)>,
 
     pub menu: Menu,
@@ -427,6 +449,10 @@ impl State {
             repeat: None,
             media,
             osd: None,
+            tray: crate::tray::Tray::none(),
+            tray_items: Vec::new(),
+            tray_menu: None,
+            tray_pending: None,
             grab_float: None,
             menu: Menu::default(),
             apps: Vec::new(),
@@ -1185,8 +1211,81 @@ impl State {
         }
     }
 
+    pub fn start_tray(&mut self) {
+        let (tray, rx) = crate::tray::Tray::start();
+        self.tray = tray;
+        if let Some(rx) = rx {
+            let _ = self.loop_handle.insert_source(rx, |ev, _, state| {
+                if let smithay::reexports::calloop::channel::Event::Msg(ev) = ev {
+                    state.tray_event(ev);
+                }
+            });
+        }
+    }
+
+    fn tray_event(&mut self, ev: crate::tray::TrayEvent) {
+        use crate::tray::TrayEvent;
+        match ev {
+            TrayEvent::Items(items) => {
+                if self.tray_menu.as_ref().is_some_and(|m| !items.iter().any(|i| i.key == m.key)) {
+                    self.tray_menu = None;
+                }
+                self.tray_items = items;
+            }
+            TrayEvent::Menu(key, entries) => {
+                let Some((want, output, x)) = self.tray_pending.take() else { return };
+                if want != key || entries.is_empty() {
+                    return;
+                }
+                if self.menu.open {
+                    self.close_menu();
+                }
+                self.tray_menu = Some(TrayMenu { key, entries, output, x, hover: None });
+            }
+        }
+        self.ui_gen += 1;
+        self.queue_redraw_all();
+    }
+
+    /// A click on a tray icon: `button` 1 left, 2 middle, 3 right.
+    pub fn tray_click(&mut self, i: usize, button: u8, o: &Output, x: f32) {
+        let Some(item) = self.tray_items.get(i).cloned() else { return };
+        let had_menu = self.tray_menu.as_ref().is_some_and(|m| m.key == item.key);
+        self.close_tray_menu();
+        let p = self.pointer_at;
+        match button {
+            1 => {
+                self.tray_pending = Some((item.key.clone(), o.clone(), x));
+                self.tray.send(&format!("activate {} {} {}", item.key, p.x as i32, p.y as i32));
+            }
+            2 => self.tray.send(&format!("secondary {} {} {}", item.key, p.x as i32, p.y as i32)),
+            _ if !had_menu => {
+                self.tray_pending = Some((item.key.clone(), o.clone(), x));
+                self.tray.send(&format!("menu {}", item.key));
+            }
+            _ => {}
+        }
+    }
+
+    pub fn close_tray_menu(&mut self) {
+        if self.tray_menu.take().is_some() {
+            self.ui_gen += 1;
+            self.queue_redraw_all();
+        }
+    }
+
+    pub fn tray_menu_pick(&mut self, entry: usize) {
+        let Some(m) = self.tray_menu.take() else { return };
+        if let Some(e) = m.entries.get(entry).filter(|e| e.enabled && !e.separator) {
+            self.tray.send(&format!("click {} {}", m.key, e.id));
+        }
+        self.ui_gen += 1;
+        self.queue_redraw_all();
+    }
+
     pub fn bar_click(&mut self, hit: BarHit) {
         match hit {
+            BarHit::Tray(_) => {}
             BarHit::Launcher => self.toggle_menu(),
             BarHit::Workspace(n) => {
                 self.layout.switch_workspace(n);
@@ -1304,8 +1403,17 @@ impl State {
         if !self.config.xwayland {
             return;
         }
-        if !apps::in_path("xwayland-satellite") {
+        // Packages may bring their own copy where Debian has none.
+        let satellite = if apps::in_path("xwayland-satellite") {
+            "xwayland-satellite".to_owned()
+        } else if std::path::Path::new(BUNDLED_SATELLITE).exists() {
+            BUNDLED_SATELLITE.to_owned()
+        } else {
             warn!("xwayland-satellite is not installed: X11 apps (Steam, many games) cannot open");
+            return;
+        };
+        if !apps::in_path("Xwayland") {
+            warn!("Xwayland is not installed: X11 apps (Steam, many games) cannot open");
             return;
         }
         let Some(n) = (0..32).find(|n| {
@@ -1317,7 +1425,7 @@ impl State {
         let display = format!(":{n}");
         // SAFETY: as in export_environment.
         unsafe { std::env::set_var("DISPLAY", &display) };
-        self.spawn(&["xwayland-satellite".into(), display], None);
+        self.spawn(&[satellite, display], None);
     }
 
     pub fn session_startup(&self, session: bool) {
