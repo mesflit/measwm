@@ -83,8 +83,12 @@ impl State {
             let pressed = key_state == KeyState::Pressed;
 
             if !pressed {
-                if let Some(i) = st.suppressed_keys.iter().position(|&k| k == code.raw()) {
-                    st.suppressed_keys.swap_remove(i);
+                if st.repeat.as_ref().is_some_and(|(c, _)| *c == code.raw()) {
+                    st.stop_repeat();
+                }
+                if st.suppressed_keys.contains(&code.raw()) {
+                    // Repeats pushed it more than once: one release ends them all.
+                    st.suppressed_keys.retain(|&k| k != code.raw());
                     return FilterResult::Intercept(None);
                 }
                 let is_super = matches!(raw.raw(), keysyms::KEY_Super_L | keysyms::KEY_Super_R);
@@ -101,11 +105,6 @@ impl State {
                 st.suppressed_keys.push(code.raw());
                 return FilterResult::Intercept(Some(KeyAction::Vt((raw.raw() - keysyms::KEY_XF86Switch_VT_1 + 1) as i32)));
             }
-            // Locked: every key goes to the lock screen.
-            if st.lock.is_locked() {
-                return FilterResult::Forward;
-            }
-
             let held = Mods {
                 logo: mods.logo,
                 shift: mods.shift,
@@ -118,6 +117,15 @@ impl State {
                 .iter()
                 .find(|b| b.mods == held && key_matches(&b.key, sym))
                 .map(|b| b.action.clone());
+            // Locked: every key goes to the lock screen, but volume and
+            // brightness still work.
+            if st.lock.is_locked() {
+                if let Some(a @ Action::Media(_)) = bind {
+                    st.suppressed_keys.push(code.raw());
+                    return FilterResult::Intercept(Some(KeyAction::Bind(a)));
+                }
+                return FilterResult::Forward;
+            }
             if let Some(action) = bind {
                 st.suppressed_keys.push(code.raw());
                 return FilterResult::Intercept(Some(KeyAction::Bind(action)));
@@ -131,7 +139,16 @@ impl State {
         });
 
         match action.flatten() {
-            Some(KeyAction::Bind(a)) => self.run(a),
+            Some(KeyAction::Bind(a)) => {
+                if matches!(&a, Action::Media(m) if m.repeats()) {
+                    // The backend's own repeat of a key measwm already repeats.
+                    if self.repeat.as_ref().is_some_and(|(c, _)| *c == code.raw()) {
+                        return;
+                    }
+                    self.start_repeat(code.raw(), a.clone());
+                }
+                self.run(a);
+            }
             Some(KeyAction::Vt(n)) => self.backend.change_vt(n),
             Some(KeyAction::Menu(k)) => self.menu_key(k),
             None => {}

@@ -76,6 +76,54 @@ impl State {
         self.idle_notifier_state.set_is_inhibited(inhibited);
     }
 
+    /// mako shows notifications, in the theme's colours, unless the
+    /// configuration starts something else that does.
+    pub fn start_notifications(&self) {
+        let own = ["mako", "swaync", "dunst", "fnott"];
+        if self.config.spawn_at_startup.iter().flatten().any(|a| own.iter().any(|o| a.contains(o))) || !apps::in_path("mako") {
+            return;
+        }
+        let hex = |c: crate::config::Rgba, a: f32| {
+            let u = c.to_u32();
+            format!("#{:06x}{:02x}", (u >> 8) & 0xffffff, (a * 255.0).round() as u8)
+        };
+        let t = &self.theme;
+        let radius = if t.horizon() { "14" } else { "0" };
+        let argv: Vec<String> = [
+            "mako",
+            "--font",
+            "Inter 10.5",
+            "--background-color",
+            &hex(crate::config::Rgba::hex(0x120f40), 0.95),
+            "--text-color",
+            &hex(t.fg, 1.0),
+            "--border-color",
+            &hex(t.border_active, 1.0),
+            "--border-size",
+            "1",
+            "--border-radius",
+            radius,
+            "--padding",
+            "12,16",
+            "--margin",
+            "16",
+            "--width",
+            "360",
+            "--icon-path",
+            "/usr/share/icons/Adwaita",
+            "--max-icon-size",
+            "40",
+            "--default-timeout",
+            "7000",
+            "--anchor",
+            "top-right",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        self.spawn(&argv, None);
+    }
+
     /// A polkit agent, unless the configuration starts one.
     pub fn start_polkit_agent(&self) {
         if self.config.spawn_at_startup.iter().flatten().any(|a| a.contains("polkit")) {

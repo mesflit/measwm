@@ -161,6 +161,18 @@ pub enum Action {
     WorkspaceDown,
     FocusMonitorNext,
     MoveToMonitorNext,
+    Media(crate::media::Media),
+    Power(Power),
+}
+
+/// Leaving the session or the computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Power {
+    Lock,
+    Logout,
+    Suspend,
+    Reboot,
+    PowerOff,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -672,7 +684,14 @@ fn parse_action(n: &Node) -> Result<Action, String> {
         "workspace-down" => Action::WorkspaceDown,
         "focus-monitor-next" => Action::FocusMonitorNext,
         "move-to-monitor-next" => Action::MoveToMonitorNext,
-        other => return Err(format!("unknown action {other:?}")),
+        "lock" => Action::Power(Power::Lock),
+        "suspend" => Action::Power(Power::Suspend),
+        "reboot" => Action::Power(Power::Reboot),
+        "power-off" => Action::Power(Power::PowerOff),
+        other => match crate::media::Media::parse(other, n.arg(0).and_then(Value::as_i64)) {
+            Some(m) => Action::Media(m),
+            None => return Err(format!("unknown action {other:?}")),
+        },
     })
 }
 

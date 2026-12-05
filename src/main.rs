@@ -10,6 +10,7 @@ mod input;
 mod kdl;
 mod layout;
 mod lock;
+mod media;
 mod menu;
 mod render;
 mod screencopy;

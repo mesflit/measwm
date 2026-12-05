@@ -37,6 +37,7 @@ Type to search applications and open windows at once.
 - `>` runs a command; `Shift+Enter` runs whatever you typed.
 - `Tab` cycles the filters (all, apps, windows, run, calc).
 - Apps you open often rank higher; the counts stay in `$XDG_STATE_HOME/measwm`.
+- Lock, Log out, Sleep, Restart and Shut down are found by name.
 
 ## Keys
 
@@ -56,8 +57,25 @@ Type to search applications and open windows at once.
 | `Super+Tab` | next monitor |
 | `Super+Shift+R`, `Super+Shift+T` | reload configuration, switch theme |
 | `Super+Shift+E` | quit |
+| `Super+Escape` | lock (swaylock, hyprlock or gtklock) |
+| volume, brightness, keyboard light keys | change the level, shown above the bar; held down, they repeat; with `Shift`, 1 % steps |
+| mute, mic mute, play, next, previous | through `wpctl` (or `pactl`) and `playerctl` |
+| `Print`, `Shift+Print` | screenshot to the clipboard, of everything or an area |
 
 Super + drag moves floating windows. Scrolling over the bar changes workspace.
+
+Volume and brightness need no setup: the backlight is changed through sysfs
+or, without write access, through logind, as the active session may. Binds
+can use the actions `volume-up 5`, `volume-down 5`, `volume-mute`,
+`mic-mute`, `brightness-up 5`, `brightness-down 5`, `keyboard-light-up`,
+`keyboard-light-down`, `play-pause`, `next-track`, `previous-track`,
+`stop-media`, `lock`, `suspend`, `reboot` and `power-off`.
+
+In a session, measwm also passes its environment (`WAYLAND_DISPLAY`,
+`DISPLAY`, ...) to D-Bus and systemd, so portals and Steam find it, starts a
+polkit agent and, when installed, mako for notifications in the theme's
+colours. `measwm-portals.conf` sends screen sharing and screenshots to
+xdg-desktop-portal-wlr and the rest to the GTK portal.
 
 ## Configuration
 
@@ -174,6 +192,9 @@ icon theme (`icon-theme`, else GTK's, then hicolor), PNG or SVG.
 - Window corners are square; only measwm's own UI is rounded.
 - No lock screen of its own: Super+Escape runs swaylock. A locker that
   crashes leaves the session locked, and a new one may take over.
+- No wallpaper of its own: the sky, or a client on the background layer
+  such as swaybg.
+- No tray for status icons.
 - Screen copies are into shared memory only (no dmabuf copies), and there is
   no wlr-output-management: displays are set in the configuration.
 

@@ -39,7 +39,7 @@ use crate::{
     layout::Kind as PlaceKind,
     state::{output_state, title_and_app_id, State, UiLayer},
     status,
-    ui::{bar, canvas::Canvas, launcher, sky},
+    ui::{bar, canvas::Canvas, launcher, osd, sky},
 };
 
 smithay::backend::renderer::element::render_elements! {
@@ -94,6 +94,7 @@ impl State {
             st.sky = None;
             st.line = None;
             st.launcher_gen = u64::MAX;
+            st.osd = None;
         }
 
         // The sky, once per size and theme.
@@ -143,8 +144,27 @@ impl State {
             bar_y = oh;
         }
 
-        // The menu, on the output it was opened on.
+        // The level of volume or brightness, above the bar.
         let here = self.layout.active_output() == Some(o);
+        match self.osd.as_ref().filter(|_| here) {
+            Some((osd, _)) => {
+                if st.osd.as_ref().is_none_or(|(_, k)| k != osd) {
+                    let c = osd::draw(osd, t, &self.fonts, s);
+                    let top = if self.config.bar.enabled { bar_y - 14.0 } else { oh - 48.0 };
+                    let rect = (((ow - osd::W) / 2.0).round() as f64, (top - osd::H).round() as f64, osd::W as f64, osd::H as f64);
+                    match &mut st.osd {
+                        Some((l, k)) => {
+                            l.update(&c, rect);
+                            *k = *osd;
+                        }
+                        None => st.osd = Some((UiLayer::new(&c, rect, false), *osd)),
+                    }
+                }
+            }
+            None => st.osd = None,
+        }
+
+        // The menu, on the output it was opened on.
         if self.menu.open && here {
             if st.launcher_gen != self.ui_gen || st.launcher.is_none() {
                 let clock = status::strftime(&self.config.bar.clock);
@@ -288,6 +308,9 @@ where
     };
 
     layer(&mut out, renderer, Layer::Overlay);
+    if let Some((l, _)) = &st.osd {
+        out.extend(ui_element(renderer, l, scale));
+    }
 
     let monitor = state.layout.monitor_for(o);
     let menu_here = state.menu.open && state.layout.active_output() == Some(o) && !state.hide_menu.get();

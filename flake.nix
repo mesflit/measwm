@@ -43,6 +43,7 @@
         '';
         postInstall = ''
           install -Dm644 resources/measwm.desktop $out/share/wayland-sessions/measwm.desktop
+          install -Dm644 resources/measwm-portals.conf $out/share/xdg-desktop-portal/measwm-portals.conf
         '';
         meta = {
           description = "A scrolling Wayland compositor with its own bar and app menu";
@@ -58,6 +59,7 @@
         install -Dm755 ${measwm}/bin/measwm $out/usr/bin/measwm
         patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 --remove-rpath $out/usr/bin/measwm
         install -Dm644 ${./resources/measwm.desktop} $out/usr/share/wayland-sessions/measwm.desktop
+        install -Dm644 ${./resources/measwm-portals.conf} $out/usr/share/xdg-desktop-portal/measwm-portals.conf
         install -Dm644 ${./resources/default-config.kdl} $out/usr/share/doc/measwm/config.kdl
         install -Dm644 ${./README.md} $out/usr/share/doc/measwm/README.md
         install -Dm644 ${./LICENSE} $out/usr/share/doc/measwm/copyright

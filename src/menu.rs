@@ -6,6 +6,7 @@ use std::time::Instant;
 use crate::{
     apps::{fold, App, Counts},
     calc,
+    config::Power,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +38,17 @@ pub enum ItemAction {
     Focus(u64),
     Run(String),
     Copy(String),
+    Power(Power),
 }
+
+/// The power choices: title, what it does, words that find it.
+const POWER: [(&str, &str, &str, Power); 5] = [
+    ("Lock", "Lock the screen", "lock screen away", Power::Lock),
+    ("Log out", "Leave the session", "logout log out sign out exit quit session", Power::Logout),
+    ("Sleep", "Suspend the computer", "sleep suspend", Power::Suspend),
+    ("Restart", "Restart the computer", "restart reboot", Power::Reboot),
+    ("Shut down", "Turn the computer off", "shut down shutdown power off poweroff turn off", Power::PowerOff),
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
@@ -246,6 +257,32 @@ impl Menu {
             }
         }
 
+        if filter == Filter::All && !q.is_empty() {
+            for (title, subtitle, words, p) in POWER {
+                let s = score(&fq, &fold(title)).max(words.split(' ').filter_map(|w| score(&fq, &fold(w))).max());
+                let Some(s) = s else { continue };
+                scored.push((
+                    s - 40,
+                    Item {
+                        title: title.into(),
+                        subtitle: subtitle.into(),
+                        hint: String::new(),
+                        action: ItemAction::Power(p),
+                        seed: 11,
+                        mono_title: false,
+                        icon: match p {
+                            Power::Lock => "system-lock-screen",
+                            Power::Logout => "system-log-out",
+                            Power::Suspend => "system-suspend",
+                            Power::Reboot => "system-reboot",
+                            Power::PowerOff => "system-shutdown",
+                        }
+                        .into(),
+                    },
+                ));
+            }
+        }
+
         if matches!(filter, Filter::All | Filter::Windows) && (!q.is_empty() || filter == Filter::Windows) {
             for w in windows {
                 let s = score(&fq, &fold(&w.title)).max(score(&fq, &fold(&w.app_id)));
@@ -329,6 +366,18 @@ mod tests {
 
     fn titles(m: &Menu) -> Vec<&str> {
         m.items.iter().map(|i| i.title.as_str()).collect()
+    }
+
+    #[test]
+    fn power_choices_are_found() {
+        let mut m = Menu::default();
+        m.open();
+        m.query = "shut".into();
+        m.update(&apps(), &[], &Counts::default(), 10);
+        assert!(m.items.iter().any(|i| i.action == ItemAction::Power(Power::PowerOff)));
+        m.query = "".into();
+        m.update(&apps(), &[], &Counts::default(), 10);
+        assert!(!m.items.iter().any(|i| matches!(i.action, ItemAction::Power(_))));
     }
 
     #[test]

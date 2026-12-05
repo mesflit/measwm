@@ -97,6 +97,12 @@ pub fn run(dir: &Path) -> std::io::Result<()> {
                 screen.draw_canvas(&l.canvas, l.x as i32, l.y as i32);
             }
             screen.draw_canvas(&b.canvas, bx as i32, by as i32);
+            if query.is_none() {
+                let o = crate::media::Osd { kind: crate::media::OsdKind::Volume, level: 45, muted: false };
+                let c = crate::ui::osd::draw(&o, &theme, &fonts, scale);
+                let ox = ((w - crate::ui::osd::W) / 2.0).round();
+                screen.draw_canvas(&c, ox as i32, (by - 14.0 - crate::ui::osd::H) as i32);
+            }
             let name = format!("{}-{suffix}.png", if theme.horizon() { "horizon" } else { "tiles" });
             write_png(&dir.join(&name), screen.w as u32, screen.h as u32, &screen.to_rgba())?;
             println!("{name}: bar {bar_ms:.2} ms, menu {menu_ms:.2} ms");

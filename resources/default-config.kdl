@@ -98,7 +98,7 @@ binds {
     Super+Shift+E { quit; }
     Super+Shift+R { reload-config; }
     Super+Shift+T { switch-theme; }
-    Super+Escape { spawn "swaylock" "-f" "-c" "0b1026"; }
+    Super+Escape { lock; }
 
     Super+Left { focus-column-left; }
     Super+Right { focus-column-right; }
@@ -149,11 +149,26 @@ binds {
     Super+Tab { focus-monitor-next; }
     Super+Shift+Tab { move-to-monitor-next; }
 
-    XF86AudioRaiseVolume { spawn "wpctl" "set-volume" "-l" "1.0" "@DEFAULT_AUDIO_SINK@" "5%+"; }
-    XF86AudioLowerVolume { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-"; }
-    XF86AudioMute { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"; }
-    XF86MonBrightnessUp { spawn "brightnessctl" "set" "5%+"; }
-    XF86MonBrightnessDown { spawn "brightnessctl" "set" "5%-"; }
+    // Volume, brightness and players: measwm does these itself and shows the
+    // level on screen. Held down, they repeat. A number sets the step in percent.
+    XF86AudioRaiseVolume { volume-up 5; }
+    XF86AudioLowerVolume { volume-down 5; }
+    Shift+XF86AudioRaiseVolume { volume-up 1; }
+    Shift+XF86AudioLowerVolume { volume-down 1; }
+    XF86AudioMute { volume-mute; }
+    XF86AudioMicMute { mic-mute; }
+    XF86MonBrightnessUp { brightness-up 5; }
+    XF86MonBrightnessDown { brightness-down 5; }
+    Shift+XF86MonBrightnessUp { brightness-up 1; }
+    Shift+XF86MonBrightnessDown { brightness-down 1; }
+    XF86KbdBrightnessUp { keyboard-light-up; }
+    XF86KbdBrightnessDown { keyboard-light-down; }
+    XF86AudioPlay { play-pause; }
+    XF86AudioPause { play-pause; }
+    XF86AudioNext { next-track; }
+    XF86AudioPrev { previous-track; }
+    XF86AudioStop { stop-media; }
+    XF86Sleep { suspend; }
     Print { spawn-sh "grim - | wl-copy"; }
     Shift+Print { spawn-sh "grim -g \"$(slurp)\" - | wl-copy"; }
 }

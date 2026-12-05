@@ -28,7 +28,7 @@ use smithay::{
         calloop::{
             generic::Generic,
             timer::{TimeoutAction, Timer},
-            Interest, LoopHandle, LoopSignal, Mode, PostAction,
+            Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken,
         },
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{
@@ -84,6 +84,9 @@ use crate::{
 pub struct WindowId(pub u64);
 
 static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
+
+/// How long the volume or brightness level stays on screen.
+const OSD_TIME: Duration = Duration::from_millis(1400);
 
 pub fn window_id(w: &Window) -> u64 {
     w.user_data()
@@ -170,6 +173,8 @@ pub struct OutputState {
     pub sky: Option<(UiLayer, (i32, i32), ThemeName, u32)>,
     pub borders: [SolidColorBuffer; 4],
     pub dim: SolidColorBuffer,
+    /// The volume or brightness level, and what it was drawn for.
+    pub osd: Option<(UiLayer, crate::media::Osd)>,
     /// The blurred desktop behind the open menu.
     pub backdrop: Option<UiLayer>,
     pub launcher_gen: u64,
@@ -204,6 +209,9 @@ pub struct State {
     pub config: Config,
     pub config_path: PathBuf,
     config_mtime: Vec<Option<SystemTime>>,
+    /// The theme the configuration file names; Super+Shift+T may differ from it
+    /// until the file itself names another.
+    file_theme: ThemeName,
     pub notice: Option<(String, Instant)>,
     pub theme: Theme,
     pub fonts: Fonts,
@@ -269,6 +277,11 @@ pub struct State {
     pub suppressed_keys: Vec<u32>,
     /// Super pressed with nothing else since: releasing it opens the menu.
     pub super_tap: bool,
+    /// A volume or brightness key held down, and the timer repeating it.
+    pub repeat: Option<(u32, RegistrationToken)>,
+    pub media: crate::media::Worker,
+    /// The level last changed, shown above the bar for a moment.
+    pub osd: Option<(crate::media::Osd, Instant)>,
     pub grab_float: Option<(Window, Point<f64, Logical>, Point<i32, Logical>)>,
 
     pub menu: Menu,
@@ -345,6 +358,15 @@ impl State {
         let socket_name = Self::listen(display, &loop_handle);
         let fonts = Fonts::load_system();
         let icons = Icons::new(&config.icon_theme);
+        let (media, osd_rx) = crate::media::Worker::start();
+        loop_handle
+            .insert_source(osd_rx, |ev, _, state| {
+                if let smithay::reexports::calloop::channel::Event::Msg(o) = ev {
+                    state.show_osd(o);
+                }
+            })
+            .expect("media channel");
+        let file_theme = config.theme;
         let user = std::env::var("USER").unwrap_or_else(|_| "you".into());
 
         let mut state = State {
@@ -358,6 +380,7 @@ impl State {
             config,
             config_path,
             config_mtime,
+            file_theme,
             notice,
             theme,
             fonts,
@@ -401,6 +424,9 @@ impl State {
             cursors: Cursors::load(),
             suppressed_keys: Vec::new(),
             super_tap: false,
+            repeat: None,
+            media,
+            osd: None,
             grab_float: None,
             menu: Menu::default(),
             apps: Vec::new(),
@@ -489,6 +515,21 @@ impl State {
 
     /// $XDG_RUNTIME_DIR/measwm/outputs.json: the displays, their modes and
     /// scales, for settings apps. Turned-off displays are not listed.
+    /// `$XDG_RUNTIME_DIR/measwm/theme`: the theme in use, for a settings app
+    /// that wants to keep a switch made with the keyboard.
+    pub fn write_theme(&self) {
+        let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("measwm")) else { return };
+        let name = match self.config.theme {
+            ThemeName::Horizon => "horizon",
+            ThemeName::Tiles => "tiles",
+        };
+        let _ = std::fs::create_dir_all(&dir);
+        let tmp = dir.join("theme.new");
+        if std::fs::write(&tmp, format!("{name}\n")).is_ok() {
+            let _ = std::fs::rename(&tmp, dir.join("theme"));
+        }
+    }
+
     pub fn write_outputs(&self) {
         let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("measwm")) else { return };
         let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
@@ -944,6 +985,7 @@ impl State {
                 }
             }
             ItemAction::Run(cmd) => self.spawn_sh(&cmd),
+            ItemAction::Power(p) => self.power(p),
             ItemAction::Copy(text) => {
                 if apps::in_path("wl-copy") {
                     self.spawn(&["wl-copy".into(), text], None);
@@ -1012,6 +1054,7 @@ impl State {
                     ThemeName::Tiles => ThemeName::Horizon,
                 };
                 self.apply_theme();
+                self.write_theme();
             }
             Action::FocusColumnLeft => ws(self).into_iter().for_each(|w| w.focus_column(-1)),
             Action::FocusColumnRight => ws(self).into_iter().for_each(|w| w.focus_column(1)),
@@ -1065,8 +1108,81 @@ impl State {
                 }
             }
             Action::MoveToMonitorNext => self.layout.move_to_next_monitor(area, width),
+            Action::Media(m) => {
+                self.media.send(m);
+                return;
+            }
+            Action::Power(p) => {
+                self.power(p);
+                return;
+            }
         }
         self.relayout();
+    }
+
+    pub fn show_osd(&mut self, o: crate::media::Osd) {
+        self.osd = Some((o, Instant::now()));
+        self.ui_gen += 1;
+        self.queue_redraw_all();
+        // Gone after a moment.
+        let _ = self.loop_handle.insert_source(Timer::from_duration(OSD_TIME + Duration::from_millis(20)), |_, _, state| {
+            if state.osd.as_ref().is_some_and(|(_, at)| at.elapsed() >= OSD_TIME) {
+                state.osd = None;
+                state.ui_gen += 1;
+                state.queue_redraw_all();
+            }
+            TimeoutAction::Drop
+        });
+    }
+
+    /// A key that repeats while held: volume and brightness.
+    pub fn start_repeat(&mut self, code: u32, action: Action) {
+        self.stop_repeat();
+        let delay = Duration::from_millis(self.config.input.keyboard.repeat_delay.max(100) as u64);
+        let every = Duration::from_millis((1000 / self.config.input.keyboard.repeat_rate.clamp(5, 60)) as u64 * 3);
+        let token = self.loop_handle.insert_source(Timer::from_duration(delay), move |_, _, state| {
+            state.run(action.clone());
+            TimeoutAction::ToDuration(every)
+        });
+        if let Ok(t) = token {
+            self.repeat = Some((code, t));
+        }
+    }
+
+    pub fn stop_repeat(&mut self) {
+        if let Some((_, t)) = self.repeat.take() {
+            self.loop_handle.remove(t);
+        }
+    }
+
+    fn locker(&self) -> Option<Vec<String>> {
+        let lockers: [&[&str]; 3] = [&["swaylock", "-f", "-c", "0b1026"], &["hyprlock"], &["gtklock", "-d"]];
+        lockers
+            .iter()
+            .find(|a| apps::in_path(a[0]))
+            .map(|a| a.iter().map(|s| s.to_string()).collect())
+    }
+
+    pub fn power(&mut self, p: crate::config::Power) {
+        use crate::config::Power;
+        if self.menu.open {
+            self.close_menu();
+        }
+        let lock = self.locker();
+        match p {
+            Power::Lock => match lock {
+                Some(argv) => self.spawn(&argv, None),
+                None => self.notify("No lock screen installed (swaylock, hyprlock or gtklock)"),
+            },
+            Power::Logout => self.loop_signal.stop(),
+            // Locked first, so the computer wakes up locked.
+            Power::Suspend => match lock {
+                Some(argv) => self.spawn_sh(&format!("{} ; systemctl suspend", argv.join(" "))),
+                None => self.spawn(&["systemctl".into(), "suspend".into()], None),
+            },
+            Power::Reboot => self.spawn(&["systemctl".into(), "reboot".into()], None),
+            Power::PowerOff => self.spawn(&["systemctl".into(), "poweroff".into()], None),
+        }
     }
 
     pub fn bar_click(&mut self, hit: BarHit) {
@@ -1104,6 +1220,14 @@ impl State {
                 if c.icon_theme != self.config.icon_theme {
                     self.icons.set_theme(&c.icon_theme);
                 }
+                // A theme switched with the keyboard stays, unless the file
+                // itself now names a different theme.
+                let file_theme = c.theme;
+                let mut c = c;
+                if file_theme == self.file_theme {
+                    c.theme = self.config.theme;
+                }
+                self.file_theme = file_theme;
                 self.config = c;
                 self.config_mtime = Config::stamp(&self.config_path, &self.config.includes);
                 if env_changed {
@@ -1150,6 +1274,7 @@ impl State {
             st.bar_model = None;
             st.sky = None;
             st.line = None;
+            st.osd = None;
         }
         if self.menu.open {
             self.refresh_menu();
@@ -1176,7 +1301,11 @@ impl State {
 
     /// X11 apps go through xwayland-satellite when it is installed.
     pub fn start_xwayland(&self) {
-        if !self.config.xwayland || !apps::in_path("xwayland-satellite") {
+        if !self.config.xwayland {
+            return;
+        }
+        if !apps::in_path("xwayland-satellite") {
+            warn!("xwayland-satellite is not installed: X11 apps (Steam, many games) cannot open");
             return;
         }
         let Some(n) = (0..32).find(|n| {
@@ -1192,20 +1321,32 @@ impl State {
     }
 
     pub fn session_startup(&self, session: bool) {
-        if session && apps::in_path("dbus-update-activation-environment") {
-            let mut vars = vec!["WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE"];
-            if std::env::var_os("DISPLAY").is_some() {
-                vars.push("DISPLAY");
+        if session {
+            // D-Bus and systemd start portals, Steam's helpers and the like:
+            // they need to know where the session is.
+            let mut vars = vec!["WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE"];
+            for v in ["DISPLAY", "XCURSOR_THEME", "XCURSOR_SIZE"] {
+                if std::env::var_os(v).is_some() {
+                    vars.push(v);
+                }
             }
-            let mut argv: Vec<String> = vec!["dbus-update-activation-environment".into(), "--systemd".into()];
-            argv.extend(vars.iter().map(|s| s.to_string()));
-            self.spawn(&argv, None);
+            let vars: Vec<String> = vars.iter().map(|s| s.to_string()).collect();
+            if apps::in_path("dbus-update-activation-environment") {
+                let mut argv: Vec<String> = vec!["dbus-update-activation-environment".into(), "--systemd".into()];
+                argv.extend(vars);
+                self.spawn(&argv, None);
+            } else if apps::in_path("systemctl") {
+                let mut argv: Vec<String> = vec!["systemctl".into(), "--user".into(), "import-environment".into()];
+                argv.extend(vars);
+                self.spawn(&argv, None);
+            }
         }
         for cmd in &self.config.spawn_at_startup {
             self.spawn(cmd, None);
         }
         if session {
             self.start_polkit_agent();
+            self.start_notifications();
         }
     }
 }
