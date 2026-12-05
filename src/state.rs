@@ -1445,16 +1445,21 @@ impl State {
                     vars.push(v);
                 }
             }
-            let vars: Vec<String> = vars.iter().map(|s| s.to_string()).collect();
-            if apps::in_path("dbus-update-activation-environment") {
-                let mut argv: Vec<String> = vec!["dbus-update-activation-environment".into(), "--systemd".into()];
-                argv.extend(vars);
-                self.spawn(&argv, None);
-            } else if apps::in_path("systemctl") {
-                let mut argv: Vec<String> = vec!["systemctl".into(), "--user".into(), "import-environment".into()];
-                argv.extend(vars);
-                self.spawn(&argv, None);
-            }
+            let vars = vars.join(" ");
+            let update = if apps::in_path("dbus-update-activation-environment") {
+                format!("dbus-update-activation-environment --systemd {vars}")
+            } else {
+                format!("systemctl --user import-environment {vars}")
+            };
+            // The user's systemd outlives a session: portals started under another
+            // desktop (Hyprland, GNOME) still pick that desktop's backends, and
+            // xdg-desktop-portal-hyprland crashes under measwm, so screen capture
+            // (OBS, GPU Screen Recorder, browsers) hangs. Stop them once the new
+            // environment is in; D-Bus starts them again, now for measwm.
+            let portals = "xdg-desktop-portal.service xdg-desktop-portal-hyprland.service \
+                           xdg-desktop-portal-gnome.service xdg-desktop-portal-gtk.service \
+                           xdg-desktop-portal-wlr.service";
+            self.spawn_sh(&format!("{update}; systemctl --user stop {portals} 2>/dev/null"));
         }
         for cmd in &self.config.spawn_at_startup {
             self.spawn(cmd, None);
