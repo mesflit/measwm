@@ -50,7 +50,9 @@ impl Tray {
     /// Starts the helper, if there is one, and the channel its news arrive on.
     pub fn start() -> (Self, Option<Channel<TrayEvent>>) {
         let path = std::env::var("MEASWM_TRAY").unwrap_or_else(|_| HELPER.into());
-        if path.is_empty() || !std::path::Path::new(&path).exists() {
+        // Not executable: std would wait for the failed exec, and with SIGCHLD
+        // ignored that wait panics.
+        if path.is_empty() || !crate::apps::in_path(&path) {
             return (Self::none(), None);
         }
         let child = Command::new(&path).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn();

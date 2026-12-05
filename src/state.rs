@@ -1028,6 +1028,13 @@ impl State {
 
     pub fn spawn(&self, argv: &[String], dir: Option<&str>) {
         let Some((prog, args)) = argv.split_first() else { return };
+        // measwm ignores SIGCHLD, and std waits for a child whose exec failed:
+        // that wait finds nothing and panics, taking the session down. A
+        // program that is missing or not executable must not get that far.
+        if !apps::in_path(prog) {
+            warn!(?argv, "could not start: {prog} is not an executable program");
+            return;
+        }
         let mut cmd = Command::new(prog);
         cmd.args(args).stdin(Stdio::null());
         if let Some(d) = dir {
@@ -1406,7 +1413,7 @@ impl State {
         // Packages may bring their own copy where Debian has none.
         let satellite = if apps::in_path("xwayland-satellite") {
             "xwayland-satellite".to_owned()
-        } else if std::path::Path::new(BUNDLED_SATELLITE).exists() {
+        } else if apps::in_path(BUNDLED_SATELLITE) {
             BUNDLED_SATELLITE.to_owned()
         } else {
             warn!("xwayland-satellite is not installed: X11 apps (Steam, many games) cannot open");
